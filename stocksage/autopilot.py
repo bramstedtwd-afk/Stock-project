@@ -151,6 +151,28 @@ def schtasks_create_cmd() -> list[str]:
     ]
 
 
+def harden_schtask_cmd(name: str) -> list[str]:
+    """schtasks /Create cannot set these, and its defaults skip a job on battery and
+    never catch a missed one up (found 2026-11-30: a power blip or a busy minute would
+    silently cost a publish). Runs on battery, keeps running if unplugged, starts as
+    soon as possible after a missed time, and may wake the computer for it."""
+    script = (f"$t = Get-ScheduledTask -TaskName '{name}'; $s = $t.Settings; "
+              "$s.DisallowStartIfOnBatteries = $false; $s.StopIfGoingOnBatteries = $false; "
+              "$s.StartWhenAvailable = $true; $s.WakeToRun = $true; "
+              f"Set-ScheduledTask -TaskName '{name}' -Settings $s | Out-Null")
+    return ["powershell", "-NoProfile", "-NonInteractive", "-Command", script]
+
+
+def _harden(name: str) -> None:
+    """Best effort: a job that cannot be hardened still runs on wall power."""
+    try:
+        r = subprocess.run(harden_schtask_cmd(name), capture_output=True, text=True, timeout=60)
+        if r.returncode != 0:
+            say(f"(Could not set '{name}' to run on battery and catch up missed runs: {r.stderr.strip()[:200]})")
+    except Exception as exc:
+        say(f"(Could not set '{name}' to run on battery and catch up missed runs: {exc})")
+
+
 # --- publish job content builders (unit-tested) ---------------------------------
 
 def _publish_subcommand(folder: str | None) -> str:
@@ -296,6 +318,7 @@ def turn_on() -> int:
         if result.returncode != 0:
             say(f"Task Scheduler registration failed: {result.stderr.strip()}")
             return 1
+        _harden(SCHTASK_NAME)
     else:
         existing = [
             line for line in _current_crontab().splitlines() if CRON_TAG not in line
@@ -352,6 +375,7 @@ def turn_on_publish(folder: str | None) -> int:
             if result.returncode != 0:
                 say(f"Task Scheduler registration failed: {result.stderr.strip()}")
                 return 1
+            _harden(cmd[cmd.index("/TN") + 1])
     else:
         existing = [
             line for line in _current_crontab().splitlines()
@@ -409,6 +433,8 @@ def turn_on_update() -> int:
         result = subprocess.run(["launchctl", "load", str(UPDATE_LAUNCHD_PLIST)], capture_output=True, text=True)
     elif sys.platform.startswith("win"):
         result = subprocess.run(update_schtasks_cmd(), capture_output=True, text=True)
+        if result.returncode == 0:
+            _harden(UPDATE_SCHTASK_NAME)
     else:
         keep = [ln for ln in _current_crontab().splitlines() if UPDATE_CRON_TAG not in ln]
         ok = _write_crontab("\n".join(keep + [update_cron_line()]) + "\n", fallback_lines=[update_cron_line()])

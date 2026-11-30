@@ -135,3 +135,13 @@ def test_autopilot_off_also_removes_self_update(monkeypatch):
     monkeypatch.setattr(ap, "_write_crontab", lambda content, fallback_lines=None: written.setdefault("c", content) or True)
     ap.turn_off()
     assert ap.UPDATE_CRON_TAG not in written["c"] and "other job" in written["c"]
+
+
+def test_windows_jobs_run_on_battery_and_catch_up_a_missed_time():
+    """2026-11-30: every job was registered to skip on battery and never catch up."""
+    cmd = autopilot.harden_schtask_cmd("StockSage Publish 0830")
+    script = cmd[-1]
+    assert cmd[0] == "powershell" and "'StockSage Publish 0830'" in script
+    for setting in ("DisallowStartIfOnBatteries = $false", "StopIfGoingOnBatteries = $false",
+                    "StartWhenAvailable = $true", "WakeToRun = $true"):
+        assert setting in script
