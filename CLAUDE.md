@@ -31,7 +31,7 @@ rather than giving them instructions.
 - `stocksage/advisor.py` — the research packet + Drive publishing for the trading routine (`brief`, `publish`, `log-call`); `stocksage/drive_api.py` — no-install Drive upload/download
 - `stocksage/db.py` — SQLite "brain" (default `~/.stocksage/stocksage.db`, `STOCKSAGE_DB` overrides)
 - `stocksage/brain.py` — brain export / merging import / cloud-folder sync (merges only ever add)
-- `stocksage/data.py` — yfinance with parquet cache + stale fallback
+- `stocksage/data.py` — yfinance with parquet cache + stale fallback; news falls back to Google News when Yahoo's news errors (yfinance 1.7.0 lost it on 2026-11-30: "YAHOO! FINANCE IS CURRENTLY DOWN" while prices worked; requirements now need 1.8.0), and after 2 failures in a row a run stops asking Yahoo (one warning, not one per ticker)
 - `stocksage/desktop.py` — app-window/web/phone launch modes + desktop icon install
 - `stocksage/autopilot.py` — OS-scheduler registration (launchd/cron/Task Scheduler). Windows jobs are hardened after `schtasks /Create` (`harden_schtask_cmd`: run on battery, keep running if unplugged, catch up a missed time, may wake the PC); 2026-11-30 they were skipping on battery and never caught up. Self-update (`autopilot auto-update`, weekdays 08:10, a SEPARATE job running `start.bat update`) is OPT-IN ONLY: it runs whatever is on main on the machine holding the broker login, so no code path may switch it on except the owner's command (`test_self_update_is_only_ever_switched_on_by_the_owners_command`)
 - `stocksage/update.py` — safe self-update (ff-only, refuses dirty tree)

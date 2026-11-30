@@ -149,6 +149,22 @@ def parse_news_items(raw: list, limit: int) -> list[dict]:
     return [i for i in items if i["title"]]
 
 
+NEWS_DOWN_AFTER = 2  # Yahoo news failures in a row before a run stops asking it
+
+
+def google_headlines(ticker: str, limit: int = 8, fetch=None) -> list[dict]:
+    """Backup headlines for one ticker from Google News, in `parse_news_items` shape."""
+    try:
+        from stocksage import news as news_mod
+
+        items = news_mod.google_news(f'"{ticker}" stock when:7d', fetch)
+    except Exception as exc:
+        log.debug("Google News failed for %s: %s", ticker, exc)
+        return []
+    return [{"title": it["title"], "publisher": it.get("publisher", ""), "link": it.get("link", ""),
+             "published": it["published"].isoformat()} for it in items[:limit] if it.get("title")]
+
+
 TIINGO_URL = "https://api.tiingo.com/tiingo/daily/{ticker}/prices?startDate={start}&token={key}"
 
 
@@ -197,6 +213,7 @@ class MarketData:
         self.cache_dir = Path(cache_dir or DEFAULT_CACHE_DIR).expanduser()
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.ttl = ttl
+        self._news_failures = 0
 
     # --- price history ---
 
@@ -337,16 +354,35 @@ class MarketData:
 
     # --- news ---
 
-    def news(self, ticker: str, limit: int = 8) -> list[dict]:
-        """Recent headlines: [{title, publisher, link, published}]."""
-        try:
-            import yfinance as yf
+    def news(self, ticker: str, limit: int = 8, fallback: bool = True) -> list[dict]:
+        """Recent headlines: [{title, publisher, link, published}].
 
-            raw = yf.Ticker(ticker).news or []
-        except Exception as exc:  # network or schema failures must not kill a scan
-            log.warning("news fetch failed for %s: %s", ticker, exc)
-            return []
-        return parse_news_items(raw, limit)
+        Yahoo first. When Yahoo's news answers with an error (it said "YAHOO!
+        FINANCE IS CURRENTLY DOWN" for every ticker on 2026-11-30 under
+        yfinance 1.7.0 while its prices still worked), the headlines come from
+        Google News instead, and after `NEWS_DOWN_AFTER` failures in a row
+        Yahoo is not asked again for this run: one plain log line, not one
+        warning per ticker. `fallback=False` for callers that already read
+        Google News themselves (`news.holding_news`).
+        """
+        raw = None
+        if self._news_failures < NEWS_DOWN_AFTER:
+            try:
+                import yfinance as yf
+
+                raw = yf.Ticker(ticker).news or []
+                self._news_failures = 0
+            except Exception as exc:  # network or schema failures must not kill a scan
+                self._news_failures += 1
+                log.debug("Yahoo news failed for %s: %s", ticker, exc)
+                if self._news_failures == NEWS_DOWN_AFTER:
+                    log.warning("Yahoo news is not answering (%s); headlines come from Google News "
+                                "for the rest of this run", str(exc)[:80])
+        if raw is not None:
+            items = parse_news_items(raw, limit)
+            if items or not fallback:
+                return items
+        return google_headlines(ticker, limit) if fallback else []
 
     def _earnings_cache_path(self) -> Path:
         return self.cache_dir / "earnings_dates.json"

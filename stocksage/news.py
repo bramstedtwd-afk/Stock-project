@@ -86,6 +86,14 @@ def _from_yfinance(items: list[dict]) -> list[dict]:
     return out
 
 
+def _market_news(market, ticker: str) -> list[dict]:
+    """Yahoo's headlines without the Google fallback (this module already reads Google)."""
+    try:
+        return market.news(ticker, limit=8, fallback=False)
+    except TypeError:  # an older or stand-in market without the keyword
+        return market.news(ticker, limit=8)
+
+
 def _key(title: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", title.lower()).strip()[:80]
 
@@ -100,7 +108,7 @@ def holding_news(ticker: str, name: str | None, market=None, now: datetime | Non
     items = google_news(query, fetch)
     if market is not None:
         try:
-            items += _from_yfinance(market.news(ticker, limit=8))
+            items += _from_yfinance(_market_news(market, ticker))
         except Exception:
             pass
     seen, out = set(), []

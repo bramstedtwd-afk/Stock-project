@@ -2,7 +2,7 @@
 pandas>=2.0
 numpy>=1.24
 pyarrow>=14.0          # parquet price cache
-yfinance>=0.2.50       # free market data + news (no API key)
+yfinance>=1.8.0        # free market data + news (no API key); 1.7.0 lost Yahoo news on 2026-11-30
 
 # Dashboard
 streamlit>=1.35

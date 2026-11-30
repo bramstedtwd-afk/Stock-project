@@ -146,3 +146,86 @@ def test_backup_prices_come_from_tiingo_only_with_a_key(monkeypatch):
     assert "/brk-b/" in seen[0]
     assert data_mod.tiingo_history("BTC-USD", fetch=fetch) is None and data_mod.tiingo_history("^VIX", fetch=fetch) is None
     assert data_mod.tiingo_history("AAPL", fetch=lambda u: (_ for _ in ()).throw(OSError("down"))) is None
+
+
+# --- Yahoo news down: Google News fills in, one log line per run ---
+
+def _yahoo_news(monkeypatch, behaviour):
+    import sys
+    import types
+
+    calls = []
+
+    class FakeTicker:
+        def __init__(self, t):
+            self.t = t
+
+        @property
+        def news(self):
+            calls.append(self.t)
+            return behaviour(self.t)
+
+    monkeypatch.setitem(sys.modules, "yfinance", types.SimpleNamespace(Ticker=FakeTicker))
+    return calls
+
+
+def _google(monkeypatch, titles):
+    from datetime import datetime, timezone
+
+    from stocksage import news as news_mod
+
+    asked = []
+
+    def fake(query, fetch=None):
+        asked.append(query)
+        return [{"title": t, "publisher": "Wire", "link": "", "published": datetime(2026, 11, 30, tzinfo=timezone.utc)}
+                for t in titles]
+
+    monkeypatch.setattr(news_mod, "google_news", fake)
+    return asked
+
+
+def test_when_yahoo_news_is_down_headlines_come_from_google_and_yahoo_is_asked_only_twice(tmp_path, monkeypatch, caplog):
+    import logging
+
+    from stocksage.data import NEWS_DOWN_AFTER, MarketData
+
+    def down(t):
+        raise RuntimeError("*** YAHOO! FINANCE IS CURRENTLY DOWN! ***")
+
+    yahoo = _yahoo_news(monkeypatch, down)
+    google = _google(monkeypatch, ["Coca-Cola raises dividend"])
+    m = MarketData(cache_dir=tmp_path)
+    with caplog.at_level(logging.WARNING, logger="stocksage.data"):
+        got = {t: m.news(t) for t in ["KO", "PG", "WMT", "MCD"]}
+    assert all(v and v[0]["title"] == "Coca-Cola raises dividend" for v in got.values())
+    assert isinstance(got["KO"][0]["published"], str)
+    assert len(yahoo) == NEWS_DOWN_AFTER == 2  # then the run stops asking Yahoo
+    assert len(google) == 4
+    warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert len(warnings) == 1 and "Google News" in warnings[0].getMessage()
+
+
+def test_when_yahoo_news_works_google_is_not_asked(tmp_path, monkeypatch):
+    from stocksage.data import MarketData
+
+    _yahoo_news(monkeypatch, lambda t: [{"title": f"{t} headline", "publisher": "Y", "link": "",
+                                         "providerPublishTime": 1}])
+    google = _google(monkeypatch, ["unused"])
+    got = MarketData(cache_dir=tmp_path).news("KO")
+    assert got[0]["title"] == "KO headline"
+    assert google == []
+
+
+def test_holding_news_does_not_read_google_twice_when_yahoo_is_down(tmp_path, monkeypatch):
+    from stocksage import news as news_mod
+    from stocksage.data import MarketData
+
+    def down(t):
+        raise RuntimeError("down")
+
+    _yahoo_news(monkeypatch, down)
+    google = _google(monkeypatch, ["Coca-Cola raises dividend"])
+    news_mod.holding_news("KO", "Coca-Cola Co", market=MarketData(cache_dir=tmp_path),
+                          now=__import__("datetime").datetime(2026, 11, 30, 12, tzinfo=__import__("datetime").timezone.utc))
+    assert len(google) == 1  # its own name search only, no ticker fallback on top
