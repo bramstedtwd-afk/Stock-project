@@ -454,9 +454,9 @@ memory and adds up the evidence:
   working, regime mixed."
 - The crypto test keeps its own budget (section 9) until crypto has 10
   graded trades.
-- **Fewer, bigger positions** (v48; on 2026-11-27 the $396 account held 8
-  positions, some $10-$33, seven of them staples, so one bet in eight
-  pieces): hold **at most 5 positions** at once (stocks, crypto and options
+- **Fewer, bigger positions** (v48; on 2026-11-27 the account held 8
+  positions, several of them tiny, seven of them staples, so one bet in
+  eight pieces): hold **at most 5 positions** at once (stocks, crypto and options
   together; parked SPY/SGOV does not count) and **at most 3 in one sector**
   (the brief's sector; inverse funds count as their own group). At the
   limit, a new buy must replace the weakest holding (sell it first, exit
@@ -509,8 +509,8 @@ simply holding the market. Idle cash tests nothing.
   in **SGOV** (T-bills) instead, and go back to SPY when the regime is no
   longer down.
 - **SGOV only for money that will sit** (v48): from 11-20 to 11-25 six SGOV
-  parks earned about 20 cents in all, and each sale left the money
-  unsettled for a day, so runs had only $4-$12 to spend when setups came.
+  parks earned well under a dollar in all, and each sale left the money
+  unsettled for a day, so runs had almost nothing to spend when setups came.
   On this account T-bills pay pennies a week. So park in SGOV only cash you
   expect to leave idle for **3+ trading days** (no IDEA waiting for an
   entry, no setup you plan to take this week), only **$50 or more**, and

@@ -859,13 +859,27 @@ def parse_deposits(text: str) -> list[dict]:
 
 def vs_market(runs: list[dict], spy=None, deposits: list[dict] | None = None) -> dict | None:
     """The account since its first check-in against simply holding SPY over the same days.
-    Deposits after the first check-in are taken out, so added money never looks like skill."""
+
+    Time-weighted: the return is chained across each deposit (the value at the last
+    check-in before it, then that value plus the deposit), so added money never looks
+    like skill AND every dollar's gain is measured against the money that earned it.
+    Until 2026-11-30 the gain was divided by the FIRST value only: money added after a small
+    start made every move look several times its size."""
     eq = [r for r in runs if r.get("equity") is not None]
     if len(eq) < 2:
         return None
     first, last = eq[0], eq[-1]
-    added = sum(d["amount"] for d in deposits or [] if first["at"] < d["at"] <= last["at"])
-    mine = (last["equity"] - added) / first["equity"] - 1 if first["equity"] else None
+    inside = sorted((d for d in deposits or [] if first["at"] < d["at"] <= last["at"]), key=lambda d: d["at"])
+    added = sum(d["amount"] for d in inside)
+    mine = None
+    if first["equity"]:
+        growth, start = 1.0, first["equity"]
+        for d in inside:
+            before = [r["equity"] for r in eq if r["at"] <= d["at"]][-1]
+            if start > 0:
+                growth *= before / start
+            start = before + d["amount"]
+        mine = growth * (last["equity"] / start) - 1 if start > 0 else None
     out = {"since": first["at"].isoformat(timespec="minutes"), "account": None if mine is None else round(mine, 4),
            "deposits": round(added, 2), "spy": None, "ahead": None}
     arrays = _spy_arrays(spy)

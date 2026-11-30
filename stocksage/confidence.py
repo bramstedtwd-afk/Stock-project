@@ -171,6 +171,12 @@ def _discipline(level: str, reasons: list[str], d: dict, ticker: str) -> str:
     return level
 
 
+def jump_from_percent(pct: float | None) -> float | None:
+    """The command line's --jump is ALWAYS percent. Passing it on raw let the old
+    guess (above 1 = percent, else a fraction) read --jump 0.9 (AMZN, 2026-11-30) as 90%."""
+    return None if pct is None else pct / 100
+
+
 def _chase(memory: dict, jump: float | None, setup: str) -> tuple[int, str, str | None]:
     """A buy right after a big one-day jump (points, reason, the highest level allowed).
 
@@ -436,7 +442,7 @@ def main(argv: list[str] | None = None) -> int:
     from .journal import MEMORY_NAME
 
     r = for_trade(a.ticker, a.setup, side="sell" if a.sell else "buy", play=a.play, confirmations=a.confirm,
-                  brief=_drive_json(BRIEF_NAME), memory=_drive_json(MEMORY_NAME), jump=a.jump)
+                  brief=_drive_json(BRIEF_NAME), memory=_drive_json(MEMORY_NAME), jump=jump_from_percent(a.jump))
     print(render(r))
     return 0
 

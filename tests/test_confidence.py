@@ -156,3 +156,12 @@ def test_a_setup_whose_record_trails_the_market_is_test_size_until_it_recovers()
     few = {"ideas": {"by_setup": {"momentum": {"ideas": 8, "avg_5d": -0.05, "verdict": "too few"}}}}
     assert cf.score(memory=few, **strong)["level"] == "HIGH"
     assert "SETUP RECORD" not in " ".join(cf.score(memory=behind, **dict(strong, side="sell"))["reasons"])
+
+
+def test_the_command_lines_jump_is_always_percent():
+    """2026-11-30: `--jump 0.9` (AMZN up 0.9%) was read as a 90% jump and scored as a chase."""
+    backed = {"n": 150, "dates": 60, "edge": 0.006, "lower": 0.002, "hit_rate": 0.58, "backed": True}
+    r = cf.score(setup="pullback", lookalike=backed, regime="up", confirmations=2, memory={},
+                 jump=cf.jump_from_percent(0.9))
+    assert not any("CHASE" in x for x in r["reasons"])
+    assert cf.jump_from_percent(9) == 0.09 and cf.jump_from_percent(None) is None

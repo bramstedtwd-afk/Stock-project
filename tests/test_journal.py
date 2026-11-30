@@ -264,7 +264,15 @@ def test_the_account_is_compared_with_holding_spy_net_of_deposits_and_taxes_are_
     deps = jr.parse_deposits("DEPOSIT | 2026-10-27T15:00Z | 100\nDEPOSIT | junk | x")
     spy = pd.Series([100.0, 101.0, 102.0, 103.0], index=pd.bdate_range("2026-10-26", periods=4))
     m = jr.vs_market(runs, spy, deps)
-    assert m["account"] == 0.05 and m["spy"] == 0.03 and m["ahead"] == 0.02 and m["deposits"] == 100
+    assert m["account"] == 0.025 and m["spy"] == 0.03 and m["ahead"] == -0.005 and m["deposits"] == 100, \
+        "the 5 gained was earned on 200, not on the first 100"
+    # 2026-11-30: a small start, then a deposit three times its size: every move looked about four times as big
+    small_start = jr.parse_runs("RUN | 2026-10-29T15:00Z | 100.00 | 1 | a\nRUN | 2026-11-10T15:00Z | 400.00 | 1 | b\n"
+                                "RUN | 2026-11-27T15:00Z | 400.00 | 1 | c\nRUN | 2026-11-30T15:00Z | 395.00 | 1 | d")
+    added = jr.parse_deposits("DEPOSIT | 2026-11-09T15:00Z | 300.00")
+    before = [r for r in small_start if r["at"] < small_start[-1]["at"]]
+    assert jr.vs_market(before, None, added)["account"] - jr.vs_market(small_start, None, added)["account"] \
+        == pytest.approx(0.0125, abs=0.001), "the dip is the account's real 1.25%, not 5%"
     assert jr.drawdown(jr.parse_runs("RUN | 2026-10-26T15:00Z | 100 | 1 | a\nRUN | 2026-10-27T15:00Z | 90 | 1 | b")) == -0.1
     fills = [fill("1", "AAA", "buy", 1, 10, "2026-10-01T14:00:00Z"), fill("2", "AAA", "sell", 1, 8, "2026-10-05T14:00:00Z"),
              fill("3", "AAA", "buy", 1, 8, "2026-10-12T14:00:00Z"), fill("4", "BBB", "buy", 1, 10, "2026-10-01T14:00:00Z"),
