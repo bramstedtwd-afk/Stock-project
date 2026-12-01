@@ -22,7 +22,7 @@ from .context import capture_move_context
 from .data import MarketData
 from .db import SOURCE_MODEL, Database
 from .indicators import compute_features, risk_metrics
-from .learning import blended_weights, update_weights, weighted_score
+from .learning import blended_weights, learning_on, update_weights, weighted_score
 from .robinhood import Portfolio, RobinhoodClient
 from .scoring import (
     SHOCK_LOOKBACK_DAYS,
@@ -232,7 +232,7 @@ class Engine:
             # fills are recorded and graded so their record can be measured,
             # but training on them makes the learned weights a blend of two
             # decision-makers and the track record describe neither.
-            if _source_of(row) != SOURCE_MODEL:
+            if _source_of(row) != SOURCE_MODEL or not learning_on():
                 continue
             signals = json.loads(row["signals"])
             weights, detail = update_weights(weights, signals, excess)
@@ -313,8 +313,15 @@ class Engine:
             return None
         return max(0, (edate - datetime.now(timezone.utc).date()).days)
 
+    def scoring_weights(self) -> dict[str, float]:
+        """The global weights scoring uses: the learned ones only while learning is on
+        (`learning.learning_on`); otherwise {} = every present signal counts equally."""
+        return self.db.load_weights() if learning_on() else {}
+
     def weights_for(self, ticker: str, global_weights: dict[str, float]) -> dict[str, float]:
         """Effective weights for one name: global blended with its sector's."""
+        if not learning_on():
+            return dict(global_weights)
         sector = universe.sector_of(ticker)
         if sector is None:
             return global_weights
@@ -327,7 +334,7 @@ class Engine:
 
     def sector_trends(self) -> dict[str, float]:
         """Each sector ETF's risk-unadjusted composite score (trend health)."""
-        weights = self.db.load_weights()
+        weights = self.scoring_weights()
         trends = {}
         for sector in universe.SECTORS:
             df = self.market.history(sector.etf)
@@ -344,7 +351,7 @@ class Engine:
         record: bool = True,
         extra_tickers: list[str] | None = None,
     ) -> ScanResult:
-        result = ScanResult(weights=self.db.load_weights(), portfolio=portfolio)
+        result = ScanResult(weights=self.scoring_weights(), portfolio=portfolio)
         weights = result.weights
         if tickers is None:
             # Full coverage: the universe, the user's watchlists (local and
@@ -468,7 +475,7 @@ class Engine:
         result.rh_sync = rh_sync
         result.evaluated_count = evaluated
         result.sector_trends = self.sector_trends()
-        result.weights = self.db.load_weights()
+        result.weights = self.scoring_weights()
         result.bootstrap_stats = bootstrap_stats
         self.db.set_meta("last_daily_run", datetime.now(timezone.utc).date().isoformat())
         # Device stamp: with a shared brain, every device can see who ran last.

@@ -16,6 +16,7 @@ regime-driven, and a signal that fails for a year may lead the next one.
 from __future__ import annotations
 
 import math
+import os
 
 # Learning rate: one contradiction costs an expert ~18% of its weight.
 DEFAULT_ETA = 0.20
@@ -23,6 +24,19 @@ DEFAULT_ETA = 0.20
 MIN_WEIGHT_FRACTION = 0.10
 # Realized moves smaller than this are noise; skip the update entirely.
 NOISE_RETURN_THRESHOLD = 0.005
+
+
+def learning_on() -> bool:
+    """The weights learn only when STOCKSAGE_LEARN=on (frozen since 2026-12-01).
+
+    On 2009-2026 data none of the nine signals ranked next 1-20 day SPY-relative
+    returns (every |rank correlation| under 0.01), and the Hedge updates had piled
+    two thirds of the weight on RSI reversion, which is wrong-signed at one day
+    (STRATEGY.md "Indicators, entry timing and exits"). Learning from noise only
+    made the score look more confident. While frozen, calls are still graded into the
+    ledger and scoring uses equal weights; the stored weights are kept untouched.
+    """
+    return os.environ.get("STOCKSAGE_LEARN", "off").strip().lower() in ("on", "1", "true", "yes")
 
 
 def initial_weights(signal_names: list[str]) -> dict[str, float]:

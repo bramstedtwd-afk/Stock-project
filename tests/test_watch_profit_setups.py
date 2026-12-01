@@ -102,15 +102,14 @@ def test_only_buy_rated_actionable_names_clear_of_earnings_and_not_losing_on_loo
     assert got == ["TSN", "COST"], "PG's look-alikes lose; SOON reports in 3 days; HOLD and not actionable are out"
 
 
-def test_a_dip_and_strength_each_speak_once_a_day_and_need_free_cash():
+def test_a_dip_speaks_once_a_day_and_needs_free_cash_and_strength_never_wakes_the_trader():
     state = {"setups": watcher.setups_from_brief(BRIEF), "live": {"spy": {"change": 0.002}}}
     table = {"TSN": (65.0, 0.0), "COST": (1075.0, -0.02)}          # COST down 2% = 1.2 normal days
     said = watcher.setup_events(state, NOW, mem(), [], quotes(table))
     assert len(said) == 1 and said[0].startswith("SETUP: COST") and "dipped" in said[0]
     assert watcher.setup_events(state, NOW, mem(), [], quotes(table)) == [], "once a day"
     table["TSN"] = (67.0, 0.035)                                   # +3.5%, +3.3% vs market = 1.2 normal days
-    said = watcher.setup_events(state, NOW, mem(), [], quotes(table))
-    assert said and "against the market" in said[0]
+    assert watcher.setup_events(state, NOW, mem(), [], quotes(table)) == [],         "a moderate up day trailed SPY over the next 1-10 days (STRATEGY.md 2026-12-01): no STRENGTH setup"
     fresh = {"setups": watcher.setups_from_brief(BRIEF), "live": {"spy": {"change": 0.0}}}
     assert watcher.setup_events(fresh, NOW, mem(cash=2.0), [], quotes({"TSN": (67, 0.04), "COST": (1075, -0.02)})) == []
 

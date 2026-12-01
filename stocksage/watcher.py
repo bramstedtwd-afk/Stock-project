@@ -109,8 +109,9 @@ CASH_LIKE = {"SGOV", "BIL", "SHV"}              # parking, not positions: no giv
 SETUP_CAP = 2                                   # wake-ups a day that carry nothing but buy setups
 SETUPS_MAX = 8                                  # brief names watched for a setup (each is a quote a minute)
 SETUP_DIP = 1.0                                 # a dip: down this many normal days today...
-SETUP_STRONG = 1.0                              # strength: up this many normal days against the market...
-SETUP_CHASE = 0.05                              # ...but not 5%+ on the day (the playbook calls that a chase)
+# No STRENGTH setup (removed 2026-12-01): a name up 1+ normal day against the market (under 5%)
+# trailed SPY over the next 1-10 days, t about -3 on 2009-2026 daily and 2024-2026 hourly data
+# (STRATEGY.md "Indicators, entry timing and exits"). Only dips wake the trader to buy.
 IDEA_LEVELS = ("HIGH", "MEDIUM")
 IDEAS_MAX = 6                                   # ideas watched at once: each is a price lookup a minute
 EVENTS_EVERY = timedelta(hours=2)               # how often the calendars are re-read
@@ -641,8 +642,8 @@ def setup_events(state: dict, now: datetime, memory: dict, held: list[dict], quo
                  dividend=None) -> list[str]:
     """SETUP: a brief name (not held, not already an idea with an entry) does something a buyer
     would want to know in the regular session: a DIP (down a normal day or more today, still
-    above the brief's stop) or STRENGTH (up a normal day or more against the market, under 5%
-    on the day). Once per name a day, only with settled cash free and no daily limit, at most
+    above the brief's stop). Strength is never a setup: buying a moderate up day lost (see
+    SETUP_DIP's note). Once per name a day, only with settled cash free and no daily limit, at most
     SETUP_CAP setup-only wake-ups a day. It is a prompt to re-score, never an order."""
     from .confidence import todays_discipline
     from .journal import is_crypto
@@ -660,7 +661,6 @@ def setup_events(state: dict, now: datetime, memory: dict, held: list[dict], quo
         return []
     skip = {h["ticker"] for h in held} | {i["ticker"] for i in watched_ideas(memory, now, held)}
     skip |= set(todays_discipline(memory, now).get("stopped_today") or [])
-    spy = ((state.get("live") or {}).get("spy") or {}).get("change")
     seen_at = state.setdefault("last_price", {})
     events = []
     for s in setups:
@@ -680,17 +680,12 @@ def setup_events(state: dict, now: datetime, memory: dict, held: list[dict], quo
                 change = (1 + change) / dividend(t, now) - 1
             except Exception:
                 pass
-        versus = change - spy if spy is not None and t not in FUNDS else None
         rated = f"the brief rates it {s.get('verdict') or 'a buy'} (stop {_p(s['stop'])})"
         tail = ": re-score it with the confidence command and buy only if it still qualifies"
         if change <= -SETUP_DIP * atr and price > s["stop"]:
             state["setup_said"].append(t)
             events.append(f"SETUP: {t} at {_p(price)} has dipped {change:+.1%} today (about {abs(change) / atr:.1f} "
                           f"of its normal days) and {rated}" + tail)
-        elif versus is not None and versus >= SETUP_STRONG * atr and 0 < change < SETUP_CHASE:
-            state["setup_said"].append(t)
-            events.append(f"SETUP: {t} at {_p(price)} is {change:+.1%} today, {versus:+.1%} against the market "
-                          f"(about {versus / atr:.1f} of its normal days) and {rated}" + tail)
     return events
 
 

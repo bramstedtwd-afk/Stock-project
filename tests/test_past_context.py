@@ -77,9 +77,10 @@ def test_sector_weights_roundtrip():
     assert db.load_sector_weights("Energy") == {}
 
 
-def test_evaluation_trains_sector_weights():
+def test_evaluation_trains_sector_weights(monkeypatch):
     """Grading a real-universe ticker must update its sector's own weights —
     from a market-relative result, like every other update."""
+    monkeypatch.setenv("STOCKSAGE_LEARN", "on")  # these test the learning step itself
     from tests.test_engine import CALLED_AT, GRADED_AT, _backdate
 
     aapl = make_ohlcv(daily_drift=0.003, seed=31)

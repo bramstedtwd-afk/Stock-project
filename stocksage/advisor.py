@@ -38,7 +38,7 @@ log = logging.getLogger(__name__)
 BUYISH = ("BUY", "STRONG BUY")
 SELLISH = ("SELL", "STRONG SELL")
 
-STOP_ATR_MULT = 2.0     # stop distance: 2x daily ATR
+STOP_ATR_MULT = 3.0     # stop distance: 3x daily ATR (was 2x until 2026-12-01: STRATEGY.md exits table)
 REWARD_TO_RISK = 2.0    # target distance: 2x the stop distance
 
 SIGNAL_GLOSS = {
@@ -1238,7 +1238,7 @@ def log_call(
     magnitude = 0.5 if action.startswith("STRONG") else 0.3
     score = direction * magnitude
     if feats:
-        model_view = weighted_score(feats, engine.weights_for(ticker, engine.db.load_weights()))
+        model_view = weighted_score(feats, engine.weights_for(ticker, engine.scoring_weights()))
         # Keep the routine's direction; nudge magnitude by model agreement.
         score = direction * max(0.2, min(0.6, magnitude + 0.2 * direction * model_view))
 

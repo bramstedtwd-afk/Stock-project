@@ -1651,7 +1651,11 @@ def cmd_performance(args) -> int:
         print(f"Direction hit rate : {summary['hit_rate']:.0%}")
         print(f"Avg realized return: {_fmt_pct(summary['avg_return'], 2)}")
     if weights:
-        print("\nCurrent signal weights (learned):")
+        from .learning import learning_on
+
+        print("\nCurrent signal weights (learned):" if learning_on() else
+              "\nStored signal weights (FROZEN: scoring counts every signal equally; "
+              "STOCKSAGE_LEARN=on in .env turns learning back on):")
         for name, w in sorted(weights.items(), key=lambda kv: -kv[1]):
             print(f"  {name:<24}{w:.3f}  {'#' * int(w * 40)}")
     sector_grades = db.sector_grade_counts()

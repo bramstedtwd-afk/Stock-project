@@ -1,10 +1,27 @@
-# Agentic Trading Routine — Playbook (v48, 2026-11-27)
+# Agentic Trading Routine — Playbook (v49, 2026-12-01)
 
 The trader's complete operating manual. Read it from the Google Drive folder
 **"StockSage"**, file **exactly "StockSage Routine Playbook.md"** (find the
 folder first, then the file inside it; never a bare title search: stray copies
 elsewhere are stale by definition). State the version you loaded, from this
 header, at the top of every report.
+
+**v49: what 17 years of backtests say about entries and exits** (owner,
+2026-12-01; STRATEGY.md "Indicators, entry timing and exits"). (1) **No
+buying a stock that is already up a normal day or more against the market
+today** (under 5%; 5%+ is the chase rule): those trailed SPY over the next
+1-10 days in every test, so the watcher no longer sends SETUP wake-ups for
+strength, only dips (sections 2a, 6). (2) **Stops sit 3 normal days (ATR)
+under the entry, targets 6** (the brief's stop/target now say so); 2-ATR
+stops were shaken out by noise. Keep the risk to the stop the same (section
+6), so the position is a bit smaller. (3) **Never raise a stop before
+HALFWAY:** a break-even stop at +1.5% or half a normal day cut the average
+trade on 200,000 test trades; at HALFWAY it costs nothing (section 2a).
+(4) **Hold through nights:** nearly all of the market's return arrives
+overnight, so a same-day round trip needs a stated reason (section 7).
+(5) The brief's indicators did not rank winners in any period; its BUY
+verdict is context, and your graded record decides (StockSage's weights no
+longer learn). Start RUN lines with `v49:`.
 
 **v48: lean on what works, fewer and bigger positions, less SGOV churn**
 (owner, 2026-11-27, after 48 trades: the trader's own momentum and
@@ -266,7 +283,7 @@ reason; "no setup qualified" or "nothing fits as whole shares" is.
    from the screens, taken or not); a DEPOSIT if the owner added money.
 10. **Housekeeping** on the run starting 10:30-11:30 Eastern (section 11).
 11. **Report** in plain English (section 12), then the **RUN line** last,
-    starting with the playbook version: `v48: held PLD, bought ...`.
+    starting with the playbook version: `v49: held PLD, bought ...`.
 
 ## 2b. When the watcher is silent
 
@@ -329,7 +346,10 @@ first and fast:
    it is touched.
    **HALFWAY:** the price is halfway from your entry to your target and the
    stop is still below the entry. Raise the stop with a STOP line, normally
-   to the entry price or just above (a winner must not turn into a loss);
+   to the entry price or just above (a winner must not turn into a loss).
+   **Not before** (v49): raising a stop to break-even at +1.5% or half a
+   normal day turned more trades into small wins but cut the average one,
+   because big stocks often touch the entry again before the real move;
    keep it lower only with a reason stated in the RUN line (the stock's
    normal day is wider than the gap, an earnings gap is the plan). It does
    not ask you to sell. It comes once per target and stop level; a STOP line
@@ -370,12 +390,12 @@ first and fast:
    no earnings within 5 days, look-alikes not saying buys of it lose), which
    you do not hold and have no entry idea for, did something a buyer wants
    to know in the regular session: a **dip** (down a normal day or more
-   today, still above the brief's stop) or **strength** (up a normal day or
-   more against the market, under 5% on the day). It is a prompt, not a
+   today, still above the brief's stop). Strength no longer wakes you (v49:
+   buying a moderate up day trailed SPY in every test). It is a prompt, not a
    signal: the brief's model picks have not beaten random picks. Re-quote,
    read why it moved (a dip on a downgrade or bad news is not a pullback),
    run the confidence command with the setup word that fits (`pullback` for
-   a dip, `breakout` or `momentum` for strength), and buy only if it scores
+   a dip), and buy only if it scores
    MEDIUM or better; otherwise write an IDEA line for it (so it is graded)
    and say in the RUN line why you passed. Once per name a day, at most two
    wake-ups a day for setups alone, only with settled cash, never on a
@@ -570,6 +590,17 @@ simply holding the market. Idle cash tests nothing.
 | Typical risk to the stop | about 1% of the account | about 2-5% of the account |
 | Typical hold | hours to weeks | minutes to a day |
 
+**Not on an up day (v49).** Do not buy a stock that is up a normal day (its
+ATR) or more against SPY today, even under 5%: across 2009-2026 those trailed
+SPY over the next 1, 5 and 10 days (t about -3), and on 2024-2026 hourly data
+they lost 0.2-0.4% a trade against SPY under every exit tried. Write an IDEA
+with `entry <price>` at a pullback instead. Dips were neutral. Inverse,
+hedge and parking funds are not stocks and are exempt. A 5%+ jump is the
+chase rule (section 3). **Stops (v49):** the brief's stop is 3 normal days
+under the price and its target 6 (2:1 kept); size so the dollars at risk to
+that stop stay at the guide below, which makes the position about a third
+smaller than with the old 2-ATR stop.
+
 Pick one for every entry and say which. Lean on the memory: a play, setup or
 style marked "losing money" gets less; "working" gets more; under 10 trades,
 keep testing both.
@@ -718,6 +749,13 @@ money goes into prediction markets: this is the test that would have to be
 passed first, and it is the owner's decision after that.
 
 ## 7. Day-trading mechanics
+
+- **Hold through nights (v49).** On SPY and the 100 scanned names nearly all
+  of the return came overnight (SPY +0.065% a night against +0.003% from
+  open to close, 2024-2026), and two-day holds lost about twice as much per
+  day held as ten-day holds. A same-day round trip needs a stated reason (a
+  stop, a broken reason, a hedge, the daily limit); no run of the day was a
+  better time to buy than another, so do not wait for a particular hour.
 
 - **Cadence and stops.** You run about hourly; between runs the owner's
   watcher checks every minute. **Prefer whole shares:** they trade in every
@@ -954,7 +992,7 @@ Trade Tags.txt" yourself. Times are UTC, e.g. `2026-11-04T15:10Z`.
     IDEA | time | BUY or SELL | TICKER | setup word | price now | [LEVEL] entry <price> stop <price>, why (taken or not)
     DEPOSIT | time | amount (negative for a withdrawal)
     STOP | time | TICKER | new stop price | target price (optional) | why (optional)
-    RUN | time | account value | settled cash | v48: one plain sentence on what this run did
+    RUN | time | account value | settled cash | v49: one plain sentence on what this run did
     FORECAST | time | question id | my chance | market chance | the question (section 6c)
     RESOLVED | time | question id | YES or NO
 

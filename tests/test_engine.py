@@ -81,8 +81,9 @@ def _market_engine(with_spy: bool):
     return Engine(db=Database(":memory:"), market=FakeMarket(frames))
 
 
-def test_learning_loop_end_to_end():
+def test_learning_loop_end_to_end(monkeypatch):
     """Record -> mature -> grade against the market -> weights actually move."""
+    monkeypatch.setenv("STOCKSAGE_LEARN", "on")  # these test the learning step itself
     engine = _market_engine(with_spy=True)
     engine.scan(tickers=["UPUP", "DOWN"], capture_context=False, record=True)
     assert engine.db.load_weights() == {}
@@ -160,7 +161,8 @@ def test_grading_uses_exact_trading_day_horizon(engine):
     assert row["realized_return"] == pytest.approx(expected)
 
 
-def test_grading_stores_benchmark_and_learns_from_excess(engine):
+def test_grading_stores_benchmark_and_learns_from_excess(engine, monkeypatch):
+    monkeypatch.setenv("STOCKSAGE_LEARN", "on")  # these test the learning step itself
     spy = make_ohlcv(daily_drift=0.001, daily_vol=0.006, seed=99)
     engine.market.frames["SPY"] = spy
     sid, price, df = _backdate_suggestion(engine, "UPUP", entry_pos=-10)
@@ -277,3 +279,20 @@ def test_existing_brains_split_retroactively_on_upgrade(tmp_path):
     assert rows[model_id] == SOURCE_MODEL
     assert rows[fill_id] == SOURCE_OWNER
     upgraded.close()
+
+
+def test_the_weights_are_frozen_by_default_but_calls_are_still_graded(monkeypatch):
+    """2026-12-01: no signal ranked SPY-relative returns on 2009-2026 data, so learning is
+    off unless STOCKSAGE_LEARN=on. Grading still fills the ledger; scoring counts every
+    signal equally (empty weights)."""
+    monkeypatch.delenv("STOCKSAGE_LEARN", raising=False)
+    engine = _market_engine(with_spy=True)
+    engine.scan(tickers=["UPUP", "DOWN"], capture_context=False, record=True)
+    _backdate(engine)
+    assert engine.evaluate_pending(now=GRADED_AT) >= 1
+    assert engine.db.load_weights() == {}, "nothing trained"
+    engine.db.save_weights({"rsi_reversion": 0.9, "trend_long": 0.1})
+    assert engine.scoring_weights() == {}, "stored weights are kept but not used"
+    assert engine.weights_for("AAPL", engine.scoring_weights()) == {}
+    monkeypatch.setenv("STOCKSAGE_LEARN", "on")
+    assert engine.scoring_weights()["rsi_reversion"] == 0.9

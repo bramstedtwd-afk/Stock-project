@@ -56,11 +56,11 @@ def kinds(plan):
 # ---------------------------------------------------------------- exits
 
 def test_a_stop_breach_is_urgent_and_sells_everything():
-    # cost 100, atr 2% -> stop 96. Price 95 is through it.
-    plan = plan_for([pos("AAA", shares=2, cost=100, price=95)], [sug("AAA", atr=0.02)])
+    # cost 100, atr 2% -> stop 94 (3 ATR since 2026-12-01). Price 93 is through it.
+    plan = plan_for([pos("AAA", shares=2, cost=100, price=93)], [sug("AAA", atr=0.02)])
     first = plan.actions[0]
     assert (first.kind, first.urgency, first.side) == ("EXIT_STOP", 1, "SELL")
-    assert first.shares == 2 and first.dollars == 190.0
+    assert first.shares == 2 and first.dollars == 186.0
 
 
 def test_a_price_above_the_stop_is_left_alone():
@@ -69,8 +69,8 @@ def test_a_price_above_the_stop_is_left_alone():
 
 
 def test_the_target_is_banked():
-    # stop 96 -> target 108
-    plan = plan_for([pos("AAA", cost=100, price=109)], [sug("AAA", atr=0.02)])
+    # stop 94 -> target 112
+    plan = plan_for([pos("AAA", cost=100, price=113)], [sug("AAA", atr=0.02)])
     assert ("EXIT_TARGET", "AAA") in kinds(plan)
 
 
@@ -123,8 +123,8 @@ def test_a_sell_rating_is_advice_not_an_order_and_never_masks_a_stop():
 
 
 def test_a_warning_appears_just_before_the_stop():
-    # stop 96; price 97 is 1.03% above it
-    plan = plan_for([pos("AAA", cost=100, price=97)], [sug("AAA", atr=0.02)])
+    # stop 94; price 95 is 1.05% above it
+    plan = plan_for([pos("AAA", cost=100, price=95)], [sug("AAA", atr=0.02)])
     assert ("HEADS_UP", "AAA") in kinds(plan)
 
 
@@ -920,7 +920,7 @@ def test_the_stops_profile_has_no_ten_day_clock():
 
 
 def test_the_stops_profile_has_no_profit_target_exit():
-    held = [pos("AAA", cost=100, price=109)]                  # would hit a 108 target
+    held = [pos("AAA", cost=100, price=113)]                  # would hit a 112 target
     assert ("EXIT_TARGET", "AAA") not in kinds(plan_for(held, [sug("AAA")], cash=900, profile="stops"))
     assert ("EXIT_TARGET", "AAA") in kinds(plan_for(held, [sug("AAA")], cash=900, profile="active"))
 
@@ -933,7 +933,7 @@ def test_the_stops_profile_still_exits_a_real_stop_breach():
 
 
 def test_the_stops_profile_still_warns_near_the_stop_and_still_caps_size():
-    near = plan_for([pos("AAA", cost=100, price=97)], [sug("AAA", atr=0.02)], cash=900, profile="stops")
+    near = plan_for([pos("AAA", cost=100, price=95)], [sug("AAA", atr=0.02)], cash=900, profile="stops")
     assert ("HEADS_UP", "AAA") in kinds(near)
     big = plan_for([pos("AAA", shares=1, cost=80, price=80)], [sug("AAA", action="HOLD")],
                    cash=20, profile="stops")
