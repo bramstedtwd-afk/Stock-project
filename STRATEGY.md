@@ -468,6 +468,74 @@ What it shows:
   in a scheduled run's quiet window wrote the same log line every minute
   until the window ended. It never caused an extra wake-up.
 
+## Indicators, entry timing and exits (tested 2026-12-01)
+
+Asked "are we good at taking profits, and which indicators can we trust",
+tested on the scan universe (100 names) with the live signal code
+(`indicators` formulas, vectorized and checked equal to `compute_features`).
+Daily bars 2008-2026 and hourly bars 2024-01 to 2026-12 (Yahoo; the hourly
+history is the 730 days Yahoo keeps). Returns are against SPY over the same
+span, 0.05% cost a side, uncertainty clustered by week or month. The universe
+is today's leaders, so long-run results carry survivorship; comparisons
+between rules on the same entries do not.
+
+**The nine signals do not pick winners.** Rank correlation with next 1/5/10/20
+day SPY-relative returns is within +/-0.01 for every signal and for both the
+learned and the equal-weight model, in every era (2009-16, 2017-22, 2023-26)
+and in both market trends. Top fifth minus bottom fifth is a few hundredths of
+a percent a trade. The only |t| above 3 is at one day: short-term strength
+continues a little (relative strength t 3.5) and the oversold reading is wrong
+(RSI reversion t -3.3), and the learned weights (two thirds on RSI reversion
+on 2026-12-01) inherit that sign (t -3.2 at one day, about zero at five). The
+learner has been fitting noise; a brief verdict is context, not evidence.
+What did matter for the trader is its own graded record (playbook v48).
+
+**Entry timing: no run of the day is better.** Buying at any of the seven
+regular-session runs gives the same result within 0.01%. The market's return
+arrives overnight (SPY +0.065% a night vs +0.003% open to close; 100 names
++0.050% vs +0.009%), so a position sold before the close and bought back the
+next day gives up the part that pays. Two-day holds lost about twice as much
+per day held as ten-day holds.
+
+**Buying a moderate up day loses.** A stock up 1+ normal day (ATR) more than
+SPY, but under 5%, bought at the next open: -0.06 / -0.08 / -0.08% vs SPY over
+1 / 5 / 10 days (t -3.2 / -3.3 / -2.9, daily 2009-2026, negative in three of
+four eras), and -0.2 to -0.4% a trade under every exit rule on the hourly
+data (t about -3, every year). Dips (down 1+ ATR vs SPY) were neutral. A 5%+
+jump bought the NEXT morning drifted up (+0.56% over 10 days, t 3.0), which is
+not the same trade as chasing it the same day (the trader's own jump ideas
+trailed SPY; `confidence._chase` stays). The watcher's SETUP STRENGTH wake-up
+is exactly the losing trade.
+
+**Exits: small effects, and moving the stop up early does not pay.** Each rule
+was compared with the current one (stop 2 ATR, target 4 ATR, 10 days) on the
+SAME entries:
+
+| Rule (vs current), % vs SPY a trade | 200,000 random entries 2009-26 | t | every era? |
+|---|---|---|---|
+| Breakeven stop after +1.5% | -0.030 | -2.1 | worse or flat |
+| Breakeven after +0.5 ATR | -0.039 | -2.5 | worse or flat |
+| Keep half the gain after +1 ATR | -0.036 | -2.6 | worse |
+| Trail 2 ATR, no target | -0.017 | -2.0 | worse |
+| Target 2 ATR | -0.019 | -1.7 | worse or flat |
+| No target | +0.009 | 1.5 | mixed |
+| Stop 1 ATR / 1.5 ATR | -0.031 / -0.015 | -2.7 / -2.8 | worse |
+| Stop 3 ATR (target 6) | +0.027 | 3.0 | better in all four |
+| No stop, no target | +0.050 | 3.5 | better in all four |
+| 5 days / 20 days | -0.042 / +0.052 | -2.4 / 2.3 | 20 days worse 2022+ |
+
+Raising a stop to breakeven turns more trades into small wins (win rate 49% to
+62-70%) but cuts the average: big-cap noise touches the entry often and the
+drift that pays comes later. On 40 of the trader's own closed trades a
+breakeven-at-+1.5% replay looked far better (+0.7% a trade); on 200,000
+entries it is slightly worse, so that was a few large losers in a small
+sample. Stops checked only at the hourly runs (watcher off) earned the same
+as minute-checked ones (+0.006%): the watcher's value is tail protection and
+answering events, not return. Every exit difference is a few hundredths of a
+percent, which is cents on the trader's positions; exits are not where the
+money is. Fewer trades, holding through nights, and not buying a moderate up
+day are.
+
 ## The owner's goal (2026-10-01)
 
 **Maximum growth: hold the market, manage risk only.** The trend rules are
