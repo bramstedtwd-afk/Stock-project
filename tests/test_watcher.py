@@ -588,3 +588,16 @@ def test_only_stops_and_limits_skip_the_rest_of_the_quiet_window():
     assert not watcher.scheduled_run_late(datetime(2026, 11, 3, 16, 52, tzinfo=timezone.utc), STOPPED)
     assert not watcher.may_fire({}, late, urgent=False)[0], "a MOVE or NEWS still waits out the window"
     assert watcher.URGENT_WAIT == timedelta(minutes=8) and watcher.COOLDOWN == timedelta(minutes=20)
+
+
+def test_the_newest_watcher_wins_so_a_restart_never_leaves_two_running(tmp_path):
+    """2026-12-01: `watch-trader install` started a second watcher while the old one kept
+    running (every wake-up would have gone out twice). The newest start claims the post;
+    the old one sees it at its next minute and stops."""
+    pid_file = tmp_path / "watcher.pid"
+    assert not watcher.superseded(pid_file, pid=111), "no file yet: keep watching"
+    watcher.claim(pid_file, pid=111)
+    assert not watcher.superseded(pid_file, pid=111)
+    watcher.claim(pid_file, pid=222)                      # the restart
+    assert watcher.superseded(pid_file, pid=111), "the old one stops"
+    assert not watcher.superseded(pid_file, pid=222)

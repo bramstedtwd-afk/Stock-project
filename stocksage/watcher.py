@@ -167,6 +167,30 @@ def state_path() -> Path:
     return state_dir() / "watcher_state.json"
 
 
+def pid_path() -> Path:
+    return state_path().with_name("watcher.pid")
+
+
+def claim(path: Path | None = None, pid: int | None = None) -> None:
+    """This watcher is now THE watcher: the newest start wins. On 2026-12-01
+    `watch-trader install` started a second window while the one from 11-25 kept
+    running, which would have sent every wake-up twice."""
+    try:
+        (path or pid_path()).write_text(str(pid or os.getpid()), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def superseded(path: Path | None = None, pid: int | None = None) -> bool:
+    """True when a newer watcher has claimed the post (the pid file names another
+    process). An unreadable or missing file is never a reason to stop watching."""
+    try:
+        holder = (path or pid_path()).read_text(encoding="utf-8").strip()
+    except OSError:
+        return False
+    return bool(holder) and holder != str(pid or os.getpid())
+
+
 def load_state() -> dict:
     try:
         return json.loads(state_path().read_text(encoding="utf-8"))
@@ -1632,10 +1656,14 @@ def serve() -> int:
         log("not watching: missing " + ", ".join(missing) + ". Run .\\start.bat keys to add them.")
         return 1
     log("watching the trader's positions every minute (close this window to stop)")
+    claim()
     state = load_state()
     state["starting"] = True
     save_state(state)
     while True:
+        if superseded():
+            log("a newer watcher has started: this one stops (one watcher, one set of wake-ups)")
+            return 0
         try:
             run_once()
         except Exception as exc:          # one bad minute must never stop the watcher
