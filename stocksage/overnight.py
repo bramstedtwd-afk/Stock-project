@@ -15,6 +15,13 @@ does. So the whole question is the real cost, and this measures it:
   * `report()` compares the measured cost with the backtest's break-even and gives a
     verdict only after MIN_NIGHTS measured nights.
 
+The 3x funds TQQQ and TNA ride along (owner, 2026-12-01, paper only): a 3x fund carries three
+times the exposure per dollar traded, so its cost per unit of exposure is about a third. Each
+buys when its UNDERLYING (QQQ, IWM) is in its uptrend and is judged on its own lines
+(LEVER_PASS_BP / LEVER_FAIL_BP: the 2026-12-01 backtest worked near 1 bp a side and not at 2).
+That strategy failed the luck-corrected test even at 1 bp (STRATEGY.md "Leverage, day trading
+and a daily profit target"), so low costs here can never promote it by themselves.
+
 Everything goes through `paper` (pinned to Alpaca's paper host; refuses any account whose
 number does not start with PA). Orders carry client ids `ov-...`, which the practice-trade
 grading (`paper.CLIENT_RE`, `ss-...`) never counts. Standard library only; state in
@@ -33,6 +40,8 @@ from pathlib import Path
 from . import paper
 
 FUNDS = ("QQQ", "IWM")
+LEVERED = {"TQQQ": "QQQ", "TNA": "IWM"}   # 3x fund -> the index whose trend gates it
+LEVER_PASS_BP, LEVER_FAIL_BP = 1.0, 2.0
 STAKE = 10_000                      # paper dollars per fund per night
 BUY_AT, SELL_AT = (15, 35), (9, 35)  # the trader's run times, ET
 WINDOW_MIN = 15                     # act once inside the 15 minutes after each time
@@ -125,12 +134,16 @@ def step(book: dict, now: datetime | None = None, http=None) -> list[str]:
             out.append(f"overnight test: market closed at {phase} time ({day}), nothing done")
             continue
         paper.account(http)                       # refuses anything but a paper account before any order
-        for f in FUNDS:
+        trends: dict[str, bool | None] = {}
+        for f in FUNDS + tuple(LEVERED):
             try:
                 q = quote(f, http)
                 quotes.append({"fund": f, "at": now.isoformat(timespec="minutes"), "phase": phase, **q})
                 if phase == "buy":
-                    trend = in_uptrend(f, now, http)
+                    gate = LEVERED.get(f, f)
+                    if gate not in trends:
+                        trends[gate] = in_uptrend(gate, now, http)
+                    trend = trends[gate]
                     night = {"fund": f, "day": day, "trend": trend, "buy_q": q}
                     if trend:
                         cid = f"ov-{f}-{et:%Y%m%d}"
@@ -138,10 +151,10 @@ def step(book: dict, now: datetime | None = None, http=None) -> list[str]:
                                                            "type": "market", "time_in_force": "day",
                                                            "client_order_id": cid}, http=http)
                         night["buy_id"] = cid
-                        out.append(f"overnight test: bought ${STAKE:,} of {f} on paper (uptrend), "
+                        out.append(f"overnight test: bought ${STAKE:,} of {f} on paper ({gate} in its uptrend), "
                                    f"spread {half_spread_bp(q) or 0:.2f} bp a side")
                     else:
-                        out.append(f"overnight test: {f} not in its uptrend, quotes recorded only")
+                        out.append(f"overnight test: {gate} not in its uptrend, {f} quotes recorded only")
                     nights.append(night)
                 else:
                     for n in nights:
@@ -186,13 +199,19 @@ def _slip_bp(fill: float, q: dict, side: str) -> float | None:
     return ((fill - mid) if side == "buy" else (mid - fill)) / mid * 1e4
 
 
-def report(book: dict, official: dict | None = None) -> dict:
-    """The cost per side measured so far and the verdict. `official` = {fund: {date: (open, close)}}
-    (from the CLI, yfinance) adds the ideal close-to-open move for the nights held."""
-    spreads = [b for q in book.get("quotes") or [] if (b := half_spread_bp(q)) is not None]
+def report(book: dict, official: dict | None = None, levered: bool = False) -> dict:
+    """The cost per side measured so far and the verdict, for the 1x funds (default) or the 3x
+    funds (`levered`), each against its own backtest lines. `official` = {fund: {date: (open,
+    close)}} (from the CLI, yfinance) adds the ideal close-to-open move for the nights held."""
+    funds = tuple(LEVERED) if levered else FUNDS
+    pass_bp, fail_bp = (LEVER_PASS_BP, LEVER_FAIL_BP) if levered else (PASS_BP, FAIL_BP)
+    mine = [q for q in book.get("quotes") or [] if q.get("fund") in funds]
+    spreads = [b for q in mine if (b := half_spread_bp(q)) is not None]
     slips = []
     nights_out = []
     for n in book.get("nights") or []:
+        if n.get("fund") not in funds:
+            continue
         if n.get("sell_px") and n.get("buy_px"):
             for fill, q, side in ((n["buy_px"], n["buy_q"], "buy"), (n["sell_px"], n.get("sell_q") or {}, "sell")):
                 s = _slip_bp(fill, q, side)
@@ -208,24 +227,30 @@ def report(book: dict, official: dict | None = None) -> dict:
     spread = statistics.fmean(spreads) if spreads else None
     slip = statistics.fmean(slips) if slips else None
     cost = None if spread is None else max(spread, slip if slip is not None else spread) + FEE_BP / 2
-    measured = len({q["at"][:10] for q in book.get("quotes") or []})
+    measured = len({q["at"][:10] for q in mine})
     if cost is None or measured < MIN_NIGHTS:
         verdict = f"too early to judge ({measured} of {MIN_NIGHTS} days measured)"
-    elif cost <= PASS_BP:
+    elif cost <= pass_bp and levered:
+        verdict = ("costs are low enough not to be the obstacle; the 3x strategy still failed the luck-corrected "
+                   "backtest, so this alone is no case for real money")
+    elif cost <= pass_bp:
         verdict = "costs are low enough: the overnight edge survives them (worth a real-money proposal to the owner)"
-    elif cost >= FAIL_BP:
+    elif cost >= fail_bp:
         verdict = "too costly: real trading costs eat the overnight edge"
     else:
         verdict = "on the edge: costs sit between the backtest's pass and fail lines"
     return {"days": measured, "spread_bp": spread, "slip_bp": slip, "cost_bp": cost, "nights": nights_out,
-            "verdict": verdict, "pass_bp": PASS_BP, "fail_bp": FAIL_BP}
+            "verdict": verdict, "pass_bp": pass_bp, "fail_bp": fail_bp, "funds": funds}
 
 
 def lines(r: dict) -> list[str]:
     def bp(x):
         return "n/a" if x is None else f"{x:.2f} bp"
 
-    out = ["OVERNIGHT TEST (paper money, QQQ and IWM, 3:35 PM -> 9:35 AM in an uptrend)",
+    funds = r.get("funds") or FUNDS
+    gate = " and ".join(LEVERED.get(f, f) for f in funds)
+    trend = "is in its uptrend" if len(funds) == 1 else "are in their uptrends"
+    out = [f"OVERNIGHT TEST (paper money, {' and '.join(funds)}, 3:35 PM -> 9:35 AM while {gate} {trend})",
            f"  days measured: {r['days']}   half the bid-ask gap: {bp(r['spread_bp'])}   "
            f"fill vs mid: {bp(r['slip_bp'])}   cost per side incl. fees: {bp(r['cost_bp'])}",
            f"  backtest: passes at {r['pass_bp']} bp a side, fails at {r['fail_bp']} bp",

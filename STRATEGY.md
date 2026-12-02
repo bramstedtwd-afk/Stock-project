@@ -594,7 +594,7 @@ on 2010-2016: best corrected p 0.12 at 1 bp (SOXL always), TQQQ above 200d
 0.82, TNA 0.78; 2017+ t at most 1.8; at 2 bp nothing is positive before
 2017. The high yearly returns are mostly the leverage, not the timing (a
 bull-team / skeptic-team review agreed on costs and reliability as the
-gate). At most a paper cost measurement. Not promoted: cost is the whole
+gate). At most a paper cost measurement: since 2026-12-01 the overnight forward test also buys TQQQ and TNA on Alpaca PAPER when QQQ / IWM are in their uptrend and measures their real cost per side against 1 / 2 bp lines (`.\start.bat overnight`). Not promoted: cost is the whole
 question, the settled-cash rule allows the same money only every other night
 (T+1), a late or missed run costs a quarter of the move, drawdowns are
 50-80%, and 23/5 trading starts on 2026-12-06. Calls cannot express it (a

@@ -1077,13 +1077,15 @@ def cmd_overnight(args) -> int:
         try:
             import yfinance as yf
 
-            for f in overnight.FUNDS:
+            for f in overnight.FUNDS + tuple(overnight.LEVERED):
                 df = yf.download(f, start=days[0], auto_adjust=True, progress=False)
                 df.columns = [c[0] if isinstance(c, tuple) else c for c in df.columns]
                 official[f] = {str(d.date()): (float(r["Open"]), float(r["Close"])) for d, r in df.iterrows()}
         except Exception:
             pass                                 # the measured costs need no market data
     print("\n".join(overnight.lines(overnight.report(book, official))))
+    print()
+    print("\n".join(overnight.lines(overnight.report(book, official, levered=True))))
     if not book:
         print("\nNothing measured yet. The watcher records it at 3:35 PM and 9:35 AM ET on trading days,")
         print("once the Alpaca practice keys are saved (.\\start.bat keys).")
