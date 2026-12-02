@@ -587,7 +587,14 @@ Hourly 2024-2026: buying at the 3:35 run and selling at the 9:35 run kept
 90-100% of the close-to-open move (TQQQ +20 bp a night, t 2.2); selling at
 10:35 lost a quarter of it. Quoted spreads are one cent (about 0.9 bp half
 spread on TQQQ and TNA) plus the SEC fee on sales: right at the 1 bp case,
-and at 2 bp a side most of the edge is gone. Not promoted: cost is the whole
+and at 2 bp a side most of the edge is gone. **Under the lab's own judge it
+does not pass:** across the whole family (11 funds x always / above 200d),
+edge over the same index held all day at the same volatility, Reality Check
+on 2010-2016: best corrected p 0.12 at 1 bp (SOXL always), TQQQ above 200d
+0.82, TNA 0.78; 2017+ t at most 1.8; at 2 bp nothing is positive before
+2017. The high yearly returns are mostly the leverage, not the timing (a
+bull-team / skeptic-team review agreed on costs and reliability as the
+gate). At most a paper cost measurement. Not promoted: cost is the whole
 question, the settled-cash rule allows the same money only every other night
 (T+1), a late or missed run costs a quarter of the move, drawdowns are
 50-80%, and 23/5 trading starts on 2026-12-06. Calls cannot express it (a
