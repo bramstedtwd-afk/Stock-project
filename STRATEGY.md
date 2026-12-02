@@ -536,6 +536,63 @@ percent, which is cents on the trader's positions; exits are not where the
 money is. Fewer trades, holding through nights, and not buying a moderate up
 day are.
 
+## Leverage, day trading and a daily profit target (tested 2026-12-01)
+
+Owner's questions: can 2x/3x funds or calls, switched on by broad signals, beat
+holding; and does "take +1% a day, never hold overnight, compound it" work.
+Same judge as the timing lab (edge = return over the same fund held at the
+same volatility; White's Reality Check on 2008-2016; 2017-2026 only for
+survivors). Simulated leverage tracks the real UPRO/TQQQ/SSO/QLD/TNA/TECL
+within 0.98-0.999 daily correlation and comes out 1-2 points a year
+pessimistic, so it does not flatter.
+
+**Leverage timed by broad signals: nothing.** 45 signals (VIX level, curve
+and spikes, HYG/IEF credit, copper/gold, the dollar, the 10-year, sector
+breadth and breadth thrusts, sector rotation, panic dips and RSI(2),
+semis/junk-bond lead-lag, turn of month, options-expiry week, combinations),
+each at 2x or 3x, else 1x or else cash: 180 variants on 13 broad and sector
+funds. Best corrected p 0.88; most 2017+ edges negative. Leverage adds return
+only by adding risk (QQQ "3x above 200d, else 1x": 28.7% a year against
+16.4%, worst drop -59% against -48%, and the same-risk constant hold did as
+well).
+
+**A daily profit target, never overnight: loses.** Buy at the open (9:35 run),
+resting limit at +0.5/1/2/3%, resting stop at -0.5/1/2/3% or none, the rest
+sold at the close (3:35 run), 7 day filters, on 14 ETFs since 1999, the real
+3x funds since 2010 and the 100 scanned stocks: 525 variants, costs 0.5-1.2
+bp a side, a day touching both levels counted as stopped. "+1% every day"
+was reached on 27% (ETFs), 65% (3x) and 41% (stocks) of days and still lost
+1.6-8.8% a year (ETFs), 18-30% (3x), about 2% (stocks); with stops 60% a year
+and 95-100% drawdowns. On hourly bars at the trader's own times (2024-2026)
+every target and stop on SPY, QQQ, IWM, TQQQ, UPRO, TNA and SOXL lost after
+costs. Two rules passed the development test and did not survive: buying an
+ETF at the open after a 0.3% gap down (+19% a year 2008-16, about 0 since)
+and 3x funds after a down day with a 0.5% stop (dies with 0.1% stop slippage
+and at the trader's times, stopped on 80-91% of days). US stocks' day session
+drifts about zero; the misses are bigger than the +1% hits.
+
+**The one live candidate: 3x funds held overnight.** The overnight effect
+(above) failed only on costs at 1x; a 3x fund carries three times the
+exposure per dollar traded, so its cost per unit of exposure is about a
+third. Real fund prices, bought at the close and sold at the next open,
+only while the index is above its 200-day average, 1 bp a side:
+
+| | 2010-2016 | 2017-2026 | holding the 1x index 2017-26 |
+|---|---|---|---|
+| TQQQ | 20.9% a year, worst -35% | 33.2%, worst -50% | QQQ 19.9%, worst -35% |
+| TNA | 15.1%, worst -33% | 27.2%, worst -55% | IWM 8.8%, worst -41% |
+| UPRO | 6.5% (behind the same-risk hold by 8 points) | 23.8%, worst -45% | SPY 14.6% |
+
+Hourly 2024-2026: buying at the 3:35 run and selling at the 9:35 run kept
+90-100% of the close-to-open move (TQQQ +20 bp a night, t 2.2); selling at
+10:35 lost a quarter of it. Quoted spreads are one cent (about 0.9 bp half
+spread on TQQQ and TNA) plus the SEC fee on sales: right at the 1 bp case,
+and at 2 bp a side most of the edge is gone. Not promoted: cost is the whole
+question, the settled-cash rule allows the same money only every other night
+(T+1), a late or missed run costs a quarter of the move, drawdowns are
+50-80%, and 23/5 trading starts on 2026-12-06. Calls cannot express it (a
+day of time decay and a 0.5-2% round-trip spread against a 0.2% move).
+
 ## The owner's goal (2026-10-01)
 
 **Maximum growth: hold the market, manage risk only.** The trend rules are
