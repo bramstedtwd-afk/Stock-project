@@ -1,10 +1,22 @@
-# Agentic Trading Routine — Playbook (v49, 2026-12-01)
+# Agentic Trading Routine — Playbook (v50, 2026-12-09)
 
 The trader's complete operating manual. Read it from the Google Drive folder
 **"StockSage"**, file **exactly "StockSage Routine Playbook.md"** (find the
 folder first, then the file inside it; never a bare title search: stray copies
 elsewhere are stale by definition). State the version you loaded, from this
 header, at the top of every report.
+
+**v50: a proven loser is not opened** (owner, 2026-12-09: "why aren't we
+making profits"). The whole loss of 57 closed trades came from stop exits
+(13 of them), and the stops were right: the stocks fell another 3% in 5
+days and 6% in 10 after them, so the losses were the ENTRIES. 987 graded
+ideas say which: `defensive` trailed the market 2.2% over 5 days (164, t
+-7.2), `momentum` 2.4% (96, t -3.7); `brain` (the brief's own picks) is the
+one leaning right (+0.6%, +2.0% in a mixed market). The confidence command
+now answers **NO** for a setup whose record is conclusive (50+ graded ideas
+or 10+ trades, t -3 or worse, overall or in today's kind of market): write
+the IDEA so it keeps being graded, do not buy it. Weaker losing records keep
+v48's LOW cap. Start RUN lines with `v50:`.
 
 **v49: what 17 years of backtests say about entries and exits** (owner,
 2026-12-01; STRATEGY.md "Indicators, entry timing and exits"). (1) **No
@@ -21,7 +33,7 @@ trade on 200,000 test trades; at HALFWAY it costs nothing (section 2a).
 overnight, so a same-day round trip needs a stated reason (section 7).
 (5) The brief's indicators did not rank winners in any period; its BUY
 verdict is context, and your graded record decides (StockSage's weights no
-longer learn). Start RUN lines with `v49:`.
+longer learn).
 
 **v48: lean on what works, fewer and bigger positions, less SGOV churn**
 (owner, 2026-11-27, after 48 trades: the trader's own momentum and
@@ -283,7 +295,7 @@ reason; "no setup qualified" or "nothing fits as whole shares" is.
    from the screens, taken or not); a DEPOSIT if the owner added money.
 10. **Housekeeping** on the run starting 10:30-11:30 Eastern (section 11).
 11. **Report** in plain English (section 12), then the **RUN line** last,
-    starting with the playbook version: `v49: held PLD, bought ...`.
+    starting with the playbook version: `v50: held PLD, bought ...`.
 
 ## 2b. When the watcher is silent
 
@@ -446,6 +458,7 @@ memory and adds up the evidence:
 | **2+ live confirmations**: a fresh catalyst, stronger than its sector/market today, volume well above average | +1 |
 | **Chase** (`--jump`): bought 5%+ up on the day (not inverse, defensive, bounce or parking) | -1 and MEDIUM at most while your buy-after-a-jump ideas are too few to judge; LOW at most once 20+ of them trail the market by 1%+ on average (-2 if decided losing); 0 if they work |
 | **Setup record** (v48): this setup's own record (10+ trades, or 20+ graded ideas, overall or in today's kind of market) trails the market by 1%+ on average, or is decided losing | LOW at most, whatever the score, until that record turns. On 2026-11-27 this caps `momentum` (-2.3% over 79 ideas) |
+| **Proven loser** (v50): 50+ graded ideas or 10+ trades of this setup trail the market with t -3 or worse (overall or in today's kind of market) | **NO**: do not open it; still write the IDEA. On 2026-12-09 this blocks `defensive` (t -7.2) and `momentum` (t -3.7) |
 
 | Level | Score | What it allows |
 |---|---|---|
@@ -992,7 +1005,7 @@ Trade Tags.txt" yourself. Times are UTC, e.g. `2026-11-04T15:10Z`.
     IDEA | time | BUY or SELL | TICKER | setup word | price now | [LEVEL] entry <price> stop <price>, why (taken or not)
     DEPOSIT | time | amount (negative for a withdrawal)
     STOP | time | TICKER | new stop price | target price (optional) | why (optional)
-    RUN | time | account value | settled cash | v49: one plain sentence on what this run did
+    RUN | time | account value | settled cash | v50: one plain sentence on what this run did
     FORECAST | time | question id | my chance | market chance | the question (section 6c)
     RESOLVED | time | question id | YES or NO
 

@@ -147,6 +147,35 @@ def _losing_setup(memory: dict, setup: str) -> str:
     return ""
 
 
+PROVEN_IDEAS = 50         # graded ideas before a losing setup's record is conclusive...
+PROVEN_T = -3.0           # ...and how strongly it must trail the market (t), for trades too
+
+
+def _proven_loser(memory: dict, setup: str) -> str:
+    """Why this setup must not be opened at all ("" when it may). Playbook v50 (2026-12-09):
+    after 987 graded ideas, 'defensive' trailed the market 2.2% over 5 days (164, t -7.2) and
+    'momentum' 2.4% (96, t -3.7), yet v48's LOW cap still let the trader open them. A record
+    this large and this one-sided is no longer a test: NO until it recovers. Ideas are still
+    written and graded, so the block lifts by itself."""
+    if not setup or setup == "index":
+        return ""
+    trades = (memory.get("by_setup") or {}).get(setup) or {}
+    if (trades.get("trades") or 0) >= MIN_GROUP and (trades.get("t") or 0) <= PROVEN_T and _adj(trades) < 0:
+        return f"your '{setup}' trades: {trades['trades']} closed, avg {_adj(trades):+.1%} vs the market (t {trades['t']:.1f})"
+    ideas = memory.get("ideas") or {}
+    reg = memory.get("regime_now")
+    looks = [((ideas.get("by_setup") or {}).get(setup), "")]
+    if reg:
+        looks.append(((ideas.get("by_setup_regime") or {}).get(f"{setup}|{reg}"), f" in a {reg} market"))
+    for g, label in looks:
+        g = g or {}
+        if ((g.get("ideas") or 0) >= PROVEN_IDEAS and (g.get("t") or 0) <= PROVEN_T
+                and (g.get("avg_5d") or 0) <= LOSING_AVG):
+            return (f"your '{setup}' ideas{label}: {g['ideas']} graded, avg {g['avg_5d']:+.1%} over 5 days "
+                    f"(t {g['t']:.1f})")
+    return ""
+
+
 def todays_discipline(memory: dict | None, now: datetime | None = None) -> dict:
     """The memory's discipline state, only if it was worked out for today (Eastern)."""
     from zoneinfo import ZoneInfo
@@ -339,7 +368,12 @@ def score(*, side: str = "buy", setup: str = "", asset: str = "stocks", play: st
     if cap and order.index(level) > order.index(cap):
         level = cap
     reasons = [f"{p:+d}  {w}" for p, w in parts]
-    behind = _losing_setup(memory, setup) if side == "buy" else ""
+    proven = _proven_loser(memory, setup) if side == "buy" else ""
+    behind = "" if proven else (_losing_setup(memory, setup) if side == "buy" else "")
+    if proven:
+        level = "NO"
+        reasons.append(f"SETUP RECORD: {proven}: a proven loser, do not open; write the IDEA so it keeps being "
+                       "graded, and the block lifts when the record recovers")
     if behind and level in ("HIGH", "MEDIUM"):
         level = "LOW"
         reasons.append(f"SETUP RECORD: {behind}: test size at most until that record turns positive")

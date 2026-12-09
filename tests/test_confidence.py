@@ -165,3 +165,27 @@ def test_the_command_lines_jump_is_always_percent():
                  jump=cf.jump_from_percent(0.9))
     assert not any("CHASE" in x for x in r["reasons"])
     assert cf.jump_from_percent(9) == 0.09 and cf.jump_from_percent(None) is None
+
+
+def test_a_proven_losing_setup_is_not_opened_at_all():
+    """2026-12-09 (playbook v50): 'defensive' ideas trailed the market 2.2% over 164 graded (t -7.2),
+    yet the LOW cap still let the trader open them. 50+ ideas (or 10+ trades) with t at or below
+    -3 means NO, whatever else scores; a weaker record keeps the LOW cap; exits are never gated."""
+    backed = {"n": 150, "dates": 60, "edge": 0.006, "lower": 0.002, "hit_rate": 0.58, "backed": True}
+    strong = dict(setup="defensive", lookalike=backed, regime="up", confirmations=2)
+    proven = {"ideas": {"by_setup": {"defensive": {"ideas": 164, "avg_5d": -0.022, "t": -7.2,
+                                                   "verdict": "losing money: do less of this"}}}}
+    r = cf.score(memory=proven, **strong)
+    assert r["level"] == "NO" and any("proven loser" in x for x in r["reasons"])
+    weaker = {"ideas": {"by_setup": {"defensive": {"ideas": 164, "avg_5d": -0.022, "t": -2.5,
+                                                   "verdict": "losing money: do less of this"}}}}
+    assert cf.score(memory=weaker, **strong)["level"] == "LOW", "strong but not conclusive: test size"
+    few = {"ideas": {"by_setup": {"defensive": {"ideas": 30, "avg_5d": -0.05, "t": -4.0, "verdict": "losing"}}}}
+    assert cf.score(memory=few, **strong)["level"] == "LOW", "under 50 ideas is still a test"
+    regime = {"regime_now": "down", "ideas": {"by_setup_regime": {
+        "defensive|down": {"ideas": 122, "avg_5d": -0.032, "t": -6.0, "verdict": "losing"}}}}
+    assert cf.score(memory=regime, **strong)["level"] == "NO", "proven losing in today's kind of market"
+    trades = {"by_setup": {"defensive": {"trades": 12, "avg_adj": -0.03, "t": -3.4, "verdict": "losing"}}}
+    assert cf.score(memory=trades, **strong)["level"] == "NO"
+    assert cf.score(memory=proven, **dict(strong, side="sell"))["level"] != "NO", "exits are never gated"
+    assert cf.score(memory=proven, **dict(strong, setup="index"))["level"] != "NO"

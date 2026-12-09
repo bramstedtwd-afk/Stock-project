@@ -601,3 +601,22 @@ def test_the_newest_watcher_wins_so_a_restart_never_leaves_two_running(tmp_path)
     watcher.claim(pid_file, pid=222)                      # the restart
     assert watcher.superseded(pid_file, pid=111), "the old one stops"
     assert not watcher.superseded(pid_file, pid=222)
+
+
+def test_a_headline_held_by_the_daily_allowance_is_logged_once(monkeypatch):
+    """2026-12-08: the 5-minute news look found one Comcast headline again and again (new ids,
+    same title) and the log said 'headline allowance used' 16 times for it."""
+    memory = {"open": [{"ticker": "PLD", "dollars_in": 25.0, "entry": 125.0, "opened": "2026-11-02T14:37+00:00"}]}
+    flat, logged = quotes({"PLD": (125.0, 0.0), "SPY": (750.0, 0.0)}), []
+    monkeypatch.setattr(watcher, "log", lambda msg: logged.append(msg))
+    calls = iter(range(100))
+
+    def news(t):
+        return [{"id": f"dup-{next(calls)}", "ticker": t, "title": "Prologis raises guidance", "source": "X",
+                 "at": NOW.isoformat()}]
+    args = dict(crypto_quote=lambda t: None, memory=memory, post=lambda u, t, b: None, push=lambda *a: None)
+    state = {"news_seen": [], "news_fires_day": "2026-11-03", "news_fires": watcher.NEWS_CAP}
+    later = NOW + timedelta(hours=1)
+    for k in range(4):
+        assert watcher.tick(state, later + timedelta(minutes=5 * k), quote=flat, news=news, **args) is None
+    assert sum("headline allowance" in m for m in logged) == 1

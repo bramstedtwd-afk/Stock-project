@@ -1301,9 +1301,15 @@ def tick(state: dict, now: datetime, *, quote, crypto_quote, news, memory: dict,
     news_cap = min(NEWS_CAP, int(tuned.get("NEWS_CAP", NEWS_CAP)))    # the scorecard can only lower it
     if news_only and news_fires >= news_cap:
         # Headlines may not use up the day's wake-ups: the hourly run reads the news anyway.
-        if events:
+        # Said once per headline a day: the 5-minute news look finds the same headline again
+        # (2026-12-08: one Comcast headline was logged 16 times).
+        if state.get("capped_day") != day:
+            state.update(capped_day=day, capped_said=[])
+        fresh = [e for e in events if e[:120] not in state["capped_said"]]
+        if fresh:
+            state["capped_said"] = (state["capped_said"] + [e[:120] for e in fresh])[-60:]
             log(f"headline allowance of {news_cap} wake-ups used today: left to the next scheduled run: "
-                + "; ".join(events))
+                + "; ".join(fresh))
         state["pending"] = []
         return None
     urgent = any(e.startswith(URGENT) for e in pending)
