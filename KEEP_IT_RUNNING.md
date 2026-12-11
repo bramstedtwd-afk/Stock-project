@@ -81,7 +81,7 @@ nothing to clone, import or retire. Do not delete that folder: your `.env`
 On the new Windows computer:
 
 1. Install Python 3.12 (python.org, tick "Add to PATH") and Git (git-scm.com).
-2. `cd C:\Users\<you>` then `git clone https://github.com/bramstedtwd-afk/Stock-project.git`
+2. `cd C:\Users\<you>` then `git clone https://github.com/<owner>/Stock-project.git`
    and `cd Stock-project`.
 3. Download `brain-snapshot.db` from your Drive's `StockSage` folder into Downloads.
 4. `.\start.bat setup`. It finds and imports the brain and runs the checks. Type your

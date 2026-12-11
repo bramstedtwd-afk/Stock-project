@@ -1863,7 +1863,7 @@ def watcher_notice(out=print, now: datetime | None = None, read=None, write=None
         out("The owner's phone was already told today.")
         return True
     out("TELL THE OWNER'S PHONE now (once a day): gh api --method POST "
-        "repos/bramstedtwd-afk/Stock-project/actions/workflows/watchdog.yml/dispatches -f ref=main")
+        "repos/{owner}/{repo}/actions/workflows/watchdog.yml/dispatches -f ref=main")
     try:
         write(PULSE_TOLD_NAME, today)
     except Exception:

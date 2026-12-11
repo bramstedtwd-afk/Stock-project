@@ -1118,8 +1118,8 @@ day by the owner's always-on computer (full research) and by a cloud backup.
 **Housekeeping**, on the run that starts 10:30-11:30 Eastern, after trading
 and before the RUN line (GitHub runs these jobs hours late on its own):
 
-    gh api --method POST repos/bramstedtwd-afk/Stock-project/actions/workflows/cloud-research.yml/dispatches -f ref=main
-    gh api --method POST repos/bramstedtwd-afk/Stock-project/actions/workflows/watchdog.yml/dispatches -f ref=main
+    gh api --method POST repos/{owner}/{repo}/actions/workflows/cloud-research.yml/dispatches -f ref=main
+    gh api --method POST repos/{owner}/{repo}/actions/workflows/watchdog.yml/dispatches -f ref=main
 
 Each prints nothing on success; on failure retry once, then mention it in the
 RUN line. Never run any other GitHub command, and never change, commit or
