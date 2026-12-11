@@ -1,6 +1,6 @@
 """Earnings-calendar awareness: don't open new positions into a print."""
 
-from datetime import date, timedelta
+from datetime import date, datetime, timezone
 
 from stocksage.advisor import build_brief
 from stocksage.data import next_future_earnings
@@ -62,14 +62,22 @@ class EarningsMarket(FakeMarket):
 
 
 def test_brief_flags_earnings_blackout(monkeypatch):
+    import stocksage.engine as eng_mod
     from stocksage import universe
 
+    class FixedDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            base = datetime(2026, 6, 15, 12, 0, tzinfo=timezone.utc)
+            return base.astimezone(tz) if tz is not None else base.replace(tzinfo=None)
+
+    monkeypatch.setattr(eng_mod, "datetime", FixedDateTime)
     frames = {
         "SOON": make_ohlcv(days=300, start_price=10.0, daily_drift=0.004, seed=41),
         "CLEAR": make_ohlcv(days=300, start_price=10.0, daily_drift=0.004, seed=42),
     }
-    soon = (date.today() + timedelta(days=2)).isoformat()
-    far = (date.today() + timedelta(days=40)).isoformat()
+    soon = "2026-06-17"
+    far = "2026-07-25"
     market = EarningsMarket(frames, {"SOON": soon, "CLEAR": far})
     monkeypatch.setattr(universe, "all_tickers", lambda: list(frames))
     engine = Engine(db=Database(":memory:"), market=market)

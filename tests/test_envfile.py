@@ -34,7 +34,8 @@ def test_save_env_merges_and_is_private(tmp_path, monkeypatch):
     assert "KEEP=1" in text
     assert "ROBINHOOD_USERNAME=new@example.com" in text
     assert "SKIPPED" not in text
-    assert oct(env.stat().st_mode & 0o777) == "0o600"
+    if os.name != "nt":
+        assert oct(env.stat().st_mode & 0o777) == "0o600"
     assert os.environ["ROBINHOOD_USERNAME"] == "new@example.com"
     monkeypatch.delenv("ROBINHOOD_USERNAME", raising=False)
 
