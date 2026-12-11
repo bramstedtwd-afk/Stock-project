@@ -90,6 +90,13 @@ def test_an_idea_expires_after_the_next_trading_day_and_a_friday_idea_lasts_thro
     assert journal.idea_watch(friday, now=monday) and not journal.idea_watch(friday, now=tuesday)
 
 
+def test_idea_watch_tolerates_slight_forward_minute_rounding():
+    line = "IDEA | 2026-11-03T16:06Z | BUY | DIS | brain | 132.30 | [MEDIUM] entry 130 stop 124.99"
+    assert [i["ticker"] for i in journal.idea_watch(line, now=NOW)] == ["DIS"]
+    far_future = "IDEA | 2026-11-04T16:06Z | BUY | DIS | brain | 132.30 | [MEDIUM] entry 130 stop 124.99"
+    assert journal.idea_watch(far_future, now=NOW) == []
+
+
 def test_old_idea_lines_still_parse_and_grade_as_before():
     old = "IDEA | 2026-11-03T15:40Z | BUY | OLDF | momentum | 50.00 | [HIGH] strong, no level named"
     assert journal.parse_ideas(old)[0]["confidence"] == "HIGH" and journal.idea_watch(old, now=NOW) == []

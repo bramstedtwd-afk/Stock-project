@@ -1,10 +1,24 @@
-# Agentic Trading Routine — Playbook (v50, 2026-12-09)
+# Agentic Trading Routine — Playbook (v51, 2026-12-10)
 
 The trader's complete operating manual. Read it from the Google Drive folder
 **"StockSage"**, file **exactly "StockSage Routine Playbook.md"** (find the
 folder first, then the file inside it; never a bare title search: stray copies
 elsewhere are stale by definition). State the version you loaded, from this
 header, at the top of every report.
+
+**v51: regime honesty, whole-share slots, and real spread/info testing**
+(owner, 2026-12-10). (1) **No cross-regime tailwind:** `confidence` now checks
+today's market regime first whenever 20+ graded ideas or 10+ trades exist and
+lean wrong (`t <= -1.5`), instead of letting an overall working setup (like
+`brain` in a `down` market) inherit `+2` (section 3). Always pass `--confirm N`
+(0 to 3) honestly so genuinely strong setups can reach `HIGH`. (2) **Whole
+shares first:** within the 5-position ceiling, prefer **3 active positions**
+when smaller slots would force fractional shares, so more holdings carry
+resting stop orders and trade in every session (section 3). (3) **Test what is
+already approved:** check `$1`–`$2` wide vertical spreads (section 9a) when a
+high-priced stock won't fit as a whole share, and write `IDEA` lines for
+`contract`, `trial`, `filing`, `guidance`, `insider` and `congress` candidates
+(section 6b) so they get graded. Start RUN lines with `v51:`.
 
 **v50: a proven loser is not opened** (owner, 2026-12-09: "why aren't we
 making profits"). The whole loss of 57 closed trades came from stop exits
@@ -287,7 +301,7 @@ reason; "no setup qualified" or "nothing fits as whole shares" is.
    history, analyst targets.
 7. **Score each one you might take** (section 3):
    `python -m stocksage.confidence TICKER --setup S --play P --confirm N --jump PCT`
-   (`--jump`: the stock's move today in percent, e.g. `--jump 9` for up 9%).
+   (count `--confirm` 0–3 honestly: fresh catalyst, relative strength vs sector/market, above-average volume; `--jump`: the stock's move today in percent, e.g. `--jump 9` for up 9%).
 8. **Act**: size by the level, check, place, confirm the fill, set the stop
    (whole shares: the resting stop order now, in this run; section 7).
 9. **Write it down** (section 10): a TAG for every fill; **at least 3 IDEA
@@ -295,7 +309,7 @@ reason; "no setup qualified" or "nothing fits as whole shares" is.
    from the screens, taken or not); a DEPOSIT if the owner added money.
 10. **Housekeeping** on the run starting 10:30-11:30 Eastern (section 11).
 11. **Report** in plain English (section 12), then the **RUN line** last,
-    starting with the playbook version: `v50: held PLD, bought ...`.
+    starting with the playbook version: `v51: held PLD, bought ...`.
 
 ## 2b. When the watcher is silent
 
@@ -495,7 +509,9 @@ memory and adds up the evidence:
   limit, a new buy must replace the weakest holding (sell it first, exit
   `rotate`, or wait for its cash to settle); never add a sixth. A new
   position should be at least about 10% of the account unless it is a LOW
-  test or the crypto/options budget says less. Positions already over the
+  test or the crypto/options budget says less. Prefer **3 active positions**
+  sized for whole shares (resting stop orders and all-session exits) whenever
+  splitting into 5 would force fractional shares on high-priced stocks. Positions already over the
   limit are not sold for this rule alone: let stops, targets and rotations
   bring the count down, and open nothing new until it is under the limit.
 
@@ -947,6 +963,8 @@ line. The owner applies for levels; never ask for one.
   trades are graded. A credit spread's collateral counts in full against
   settled cash. If
   no sensible contract fits, there is no trade: never stretch the budget.
+  On a small account, favor `$1`–`$2` wide vertical spreads (or liquid
+  stocks/ETFs under `$40`) so max loss stays inside the 10% budget.
 - **Choosing the contract** (`get_option_chains`, `get_option_instruments`,
   `get_option_quotes`): 21 to 60 days to expiry; strike near the money
   (delta about 0.40-0.60); open interest 500+; bid-ask spread at most 10%
@@ -1005,7 +1023,7 @@ Trade Tags.txt" yourself. Times are UTC, e.g. `2026-11-04T15:10Z`.
     IDEA | time | BUY or SELL | TICKER | setup word | price now | [LEVEL] entry <price> stop <price>, why (taken or not)
     DEPOSIT | time | amount (negative for a withdrawal)
     STOP | time | TICKER | new stop price | target price (optional) | why (optional)
-    RUN | time | account value | settled cash | v50: one plain sentence on what this run did
+    RUN | time | account value | settled cash | v51: one plain sentence on what this run did
     FORECAST | time | question id | my chance | market chance | the question (section 6c)
     RESOLVED | time | question id | YES or NO
 

@@ -709,6 +709,7 @@ IDEA_WATCH_LEVELS = ("HIGH", "MEDIUM")     # a LOW or NO idea is never worth a w
 IDEA_WATCH_SESSIONS = 1                    # watched the day it was written and one trading day more
 IDEA_WATCH_MAX = 6                         # each watched idea costs a price lookup a minute
 ENTRY_MIN_GAP = 0.001                      # an entry at the price it was written at was a pass, not a wait
+ENTRY_CLOCK_SKEW = timedelta(minutes=5)      # allow slight minute rounding between writer and rebuild clocks
 
 
 def stated_entry(note: str) -> float | None:
@@ -748,7 +749,7 @@ def idea_watch(text: str, open_tickers=(), now: datetime | None = None) -> list[
         expires = _sessions_after(_et_date(idea["at"]), IDEA_WATCH_SESSIONS)
         if idea["side"] != "buy" or idea["confidence"] not in IDEA_WATCH_LEVELS or not entry or t in held:
             continue
-        if today > expires or idea["at"] > now or (t in bought and bought[t] >= idea["at"]):
+        if today > expires or idea["at"] > now + ENTRY_CLOCK_SKEW or (t in bought and bought[t] >= idea["at"]):
             continue
         if abs(entry / idea["price"] - 1) < ENTRY_MIN_GAP:
             continue

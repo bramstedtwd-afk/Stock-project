@@ -104,10 +104,11 @@ def test_self_update_runs_the_safe_update_command_on_weekdays_before_publishing(
     from stocksage import autopilot as ap
 
     cmd = ap.update_schtasks_cmd()
-    assert cmd[-1] == "08:10" and "MON,TUE,WED,THU,FRI" in cmd
+    assert cmd[-1] == "05:50" and "MON,TUE,WED,THU,FRI" in cmd
     tr = cmd[cmd.index("/TR") + 1]
     assert tr.endswith('start.bat" update'), "the update branch exits before cmd reads further"
     assert ap.UPDATE_TIME < min(ap.PUBLISH_TIMES)
+    assert (6, 0) in ap.PUBLISH_TIMES
     assert "update" in ap.update_cron_line() and ap.UPDATE_CRON_TAG in ap.update_cron_line()
     assert "<string>update</string>" in ap.update_launchd_plist()
 

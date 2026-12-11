@@ -16,7 +16,7 @@ at 08:30 in whatever zone that clock is set to. Set RUN_HOUR/RUN_MINUTE and
 PUBLISH_TIMES to the local times you actually want.
 
 - The **daily** job (17:30 local) runs the learn+scan cycle.
-- The **publish** job (default 08:30, 09:45, 11:15, 12:45, 14:30 local — set
+- The **publish** job (default 06:00, 08:30, 09:45, 11:15, 12:45, 14:30 local — set
   STOCKSAGE_PUBLISH_TIMES to override) runs the full capture->grade->supply
   cycle: it mirrors your Robinhood fills into graded calls, grades matured
   ones, and writes a fresh research brief into your Google-Drive-synced
@@ -59,11 +59,11 @@ def _parse_times(value: str | None, default: tuple[tuple[int, int], ...]):
 
 
 # Publish just BEFORE each routine run so every run reads fresh, freshly-graded
-# research. Defaults cover routine runs at 08:45, 10:00, 11:30, 13:00, 14:45.
-# Override with STOCKSAGE_PUBLISH_TIMES="08:30,09:45,11:15,12:45,14:30".
+# research (06:00 local covers 7:00 AM ET pre-market and revives the watcher).
+# Override with STOCKSAGE_PUBLISH_TIMES="06:00,08:30,09:45,11:15,12:45,14:30".
 PUBLISH_TIMES = _parse_times(
     os.environ.get("STOCKSAGE_PUBLISH_TIMES"),
-    ((8, 30), (9, 45), (11, 15), (12, 45), (14, 30)),
+    ((6, 0), (8, 30), (9, 45), (11, 15), (12, 45), (14, 30)),
 )
 
 LAUNCHD_LABEL = "local.stocksage.daily"
@@ -83,7 +83,7 @@ PUBLISH_SCHTASK_NAME = "StockSage Publish"
 # is on the default branch on the machine holding the broker login, so it is
 # never switched on automatically. Separate because cmd reads start.bat by byte
 # offset while it runs; replacing the file mid-run executes a stray fragment.
-UPDATE_TIME = (8, 10)
+UPDATE_TIME = (5, 50)
 UPDATE_SCHTASK_NAME = "StockSage Update"
 UPDATE_CRON_TAG = "# stocksage-update"
 UPDATE_LAUNCHD_LABEL = "local.stocksage.update"

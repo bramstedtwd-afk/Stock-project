@@ -189,3 +189,25 @@ def test_a_proven_losing_setup_is_not_opened_at_all():
     assert cf.score(memory=trades, **strong)["level"] == "NO"
     assert cf.score(memory=proven, **dict(strong, side="sell"))["level"] != "NO", "exits are never gated"
     assert cf.score(memory=proven, **dict(strong, setup="index"))["level"] != "NO"
+
+
+def test_a_setup_leaning_wrong_in_the_current_regime_never_inherits_an_overall_bonus():
+    """2026-12-10 (playbook v51): brain ideas worked overall (+0.9%) and in mixed markets
+    (+2.1%), but leaned wrong in down markets (-0.9% over 49, t -2.24). That must score -1
+    in a down market rather than falling back to +2 overall."""
+    mem = {
+        "regime_now": "down",
+        "ideas": {
+            "by_setup": {"brain": {"ideas": 120, "avg_5d": 0.009, "t": 3.45, "verdict": "working: keep doing it"}},
+            "by_setup_regime": {
+                "brain|down": {"ideas": 49, "avg_5d": -0.009, "t": -2.24, "verdict": "no clear edge yet"},
+                "brain|mixed": {"ideas": 71, "avg_5d": 0.021, "t": 9.03, "verdict": "working: keep doing it"},
+            },
+        },
+    }
+    lean_like = {"n": 150, "dates": 60, "edge": 0.001, "lower": -0.001, "hit_rate": 0.52, "backed": False}
+    down = cf.score(setup="brain", lookalike=lean_like, memory=mem, regime="down")
+    assert down["level"] == "NO" and any("leaning wrong" in r for r in down["reasons"])
+    mixed_mem = dict(mem, regime_now="mixed")
+    mixed = cf.score(setup="brain", lookalike=lean_like, memory=mixed_mem, regime="mixed")
+    assert mixed["level"] == "MEDIUM" and mixed["score"] == 3

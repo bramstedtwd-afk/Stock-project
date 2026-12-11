@@ -326,6 +326,16 @@ def test_a_noise_headline_wakes_nobody():
     events = watcher.check({"news_seen": []}, NOW, watcher.holdings(memory), quotes({"PLD": (125.0, 0.0),
                            "SPY": (750.0, 0.0)}), lambda t: None, _headline("Is Prologis a Buy After Earnings?"))
     assert events == []
+    assert not watcher.material(
+        "\u2018The Single Best Buy Here Is Apple,\u2019 Dan Ives Says. "
+        "He Calls It a $450 to $500 Stock. Here\u2019s What That Would Mean for a 67-Year-Old With 500 Apple Shares"
+    )
+    assert not watcher.material(
+        "Craig Moffett: One View Says \u201cBack Up the Truck and Buy Cable Stocks.\u201d "
+        "Comcast Needs Fiber Builds to Slow"
+    )
+    assert watcher.material("Prologis cuts its dividend")
+    assert watcher.material("Apple buys AI startup for $200M")
 
 
 def test_after_hours_each_position_is_judged_on_whether_it_can_be_sold():

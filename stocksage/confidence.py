@@ -296,11 +296,14 @@ def _decided(group: dict | None) -> bool:
     return str((group or {}).get("verdict", "")).startswith(("working", "losing"))
 
 
+REGIME_LEAN_T = -1.5      # in this market regime, 20+ ideas or 10+ trades this far behind cannot inherit an overall working bonus
+
+
 def _context_points(memory: dict, setup: str) -> tuple[int | None, str]:
     """This setup in THIS kind of market (the memory's regime today): the trades'
-    verdict first, then the graded ideas', each only once it is decided. A setup
-    can work in rising markets and fail in falling ones; the plain setup record
-    averages that away."""
+    verdict first, then the graded ideas', each once decided — or clearly leaning
+    wrong (`REGIME_LEAN_T`), so a setup like `brain` that works overall never gets
+    a +2 tailwind in a down market where it is losing."""
     reg = memory.get("regime_now")
     if not reg:
         return None, ""
@@ -308,11 +311,18 @@ def _context_points(memory: dict, setup: str) -> tuple[int | None, str]:
     group = (memory.get("by_setup_regime") or {}).get(key)
     if _decided(group) and group.get("trades", 0) >= MIN_GROUP:
         return _record_points(group, f"'{setup}' trades in a {reg} market")
+    if group and group.get("trades", 0) >= MIN_GROUP and (group.get("t") or 0) <= REGIME_LEAN_T and _adj(group) < 0:
+        return -1, (f"your '{setup}' trades in a {reg} market: {group['trades']} closed, "
+                    f"avg {_adj(group):+.1%} vs the market, leaning wrong (t {group['t']:.1f})")
     ideas = ((memory.get("ideas") or {}).get("by_setup_regime") or {}).get(key)
     if _decided(ideas):
         return _idea_points(ideas, f"{setup}' in a {reg} market, '{setup}")[0], \
             f"your '{setup}' ideas in a {reg} market: {ideas['ideas']} graded, avg {ideas.get('avg_5d', 0):+.1%} " \
             f"over 5 days, {ideas['verdict']}"
+    if ideas and ideas.get("ideas", 0) >= MIN_IDEAS and (ideas.get("t") or 0) <= REGIME_LEAN_T \
+            and (ideas.get("avg_5d") or 0) < 0:
+        return -1, (f"your '{setup}' ideas in a {reg} market: {ideas['ideas']} graded, "
+                    f"avg {ideas.get('avg_5d', 0):+.1%} over 5 days, leaning wrong (t {ideas['t']:.1f})")
     return None, ""
 
 
