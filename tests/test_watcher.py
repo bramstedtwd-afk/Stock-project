@@ -630,3 +630,10 @@ def test_a_headline_held_by_the_daily_allowance_is_logged_once(monkeypatch):
     for k in range(4):
         assert watcher.tick(state, later + timedelta(minutes=5 * k), quote=flat, news=news, **args) is None
     assert sum("headline allowance" in m for m in logged) == 1
+
+
+def test_possessives_around_buy_are_not_treated_as_quoted_opinion_noise():
+    assert watcher.material("Berkshire's Buffett agrees to buy Occidental's chemical unit") is True
+    assert watcher.material("Apple to buy Disney's stake in Hulu for $9 billion") is True
+    assert watcher.material('Analyst says "buy the dip" in Nvidia') is False
+    assert watcher.material("Analyst says \u201cbuy the dip\u201d in Nvidia") is False

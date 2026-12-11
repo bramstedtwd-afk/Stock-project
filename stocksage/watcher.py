@@ -158,7 +158,7 @@ NOISE = re.compile(
     r"\bvs\.?(?!\w)|\bversus\b|zacks|motley|analyst blog|prediction|\bform 8|\betfs?\b|\?|\bwhich\b|"
     r"\bshould you\b|\bbetter\b|\b\d+ (?:stocks|reasons|things)\b|\btop \d+\b|stocks to (?:buy|watch|sell)|"
     r"here'?s (?:why|what)|what to know|what (?:it|that) would mean|\bview says\b|calls it a\b|back up the truck|"
-    r"with \d+ (?:[\w'-]+ )?shares\b|[\"'][^\"']*\bbuy\b[^\"']*[\"']|"
+    r"with \d+ (?:[\w'-]+ )?shares\b|\"[^\"]*\bbuy\b[^\"]*\"|"
     r"-(?:backed|owned|linked|powered)\b|\bformer\b|\bshares of\b|"
     r"(?:sells|buys|acquires|trims|boosts|raises|cuts|lowers) (?:its )?(?:stake|position|holdings)", re.I)
 
