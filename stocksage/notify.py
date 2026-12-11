@@ -219,6 +219,40 @@ def weekly_watcher(db, wakes: dict, topic: str | None = None, post=None, now: da
         return False
 
 
+DAILY_SUMMARY_KEY = "daily_trader_summary_day"
+
+
+def daily_trader_summary(db, report: dict, topic: str | None = None, post=None, now: datetime | None = None) -> bool:
+    """Send one low-priority end-of-day trader summary on weekdays after 4:15 PM ET (counts & % only)."""
+    topic = topic or topic_from_env()
+    if not topic or not report or not report.get("summary_line"):
+        return False
+    try:
+        from zoneinfo import ZoneInfo
+
+        now = now or datetime.now(timezone.utc)
+        if now.tzinfo is None:
+            now = now.astimezone()
+        et = now.astimezone(ZoneInfo("America/New_York"))
+        if et.weekday() >= 5 or (et.hour, et.minute) < (16, 15):
+            return False
+        day_s = str(report.get("day") or et.date().isoformat())
+        if db.get_meta(DAILY_SUMMARY_KEY) == day_s:
+            return False
+        body = report["summary_line"]
+        if report.get("issues"):
+            body += " Issues: " + "; ".join(str(i.get("what") or "") for i in report["issues"][:2])
+        (post or _post)(
+            NTFY_URL.format(topic=topic),
+            body[:MAX_BODY].encode("utf-8"),
+            {"Title": f"StockSage EOD ({day_s})", "Priority": "low", "Tags": "bar_chart"},
+        )
+        db.set_meta(DAILY_SUMMARY_KEY, day_s)
+        return True
+    except Exception:
+        return False
+
+
 def alert_if_new(db, plan: Plan, topic: str | None = None, post=_post,
                  now: datetime | None = None) -> bool:
     """Single-account form of alert_accounts."""

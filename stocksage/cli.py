@@ -101,6 +101,30 @@ def cmd_daily(args) -> int:
             print(f"  {ev['ticker']:<7}{_fmt_pct(ev['return_pct'])}  [{reasons}]")
     if result.errors:
         print(f"\n({len(result.errors)} tickers skipped — data unavailable)")
+    try:
+        from . import notify, postclose
+        from .journal import TAGS_NAME, state_dir
+
+        sdir = state_dir()
+        if (sdir / "watcher_memory.json").exists():
+            import json as _json
+
+            mem = _json.loads((sdir / "watcher_memory.json").read_text(encoding="utf-8"))
+            wlog = (sdir / "watcher.log").read_text(encoding="utf-8") if (sdir / "watcher.log").exists() else ""
+            ov = _json.loads((sdir / "overnight.json").read_text(encoding="utf-8")) if (sdir / "overnight.json").exists() else None
+            tags_txt = ""
+            try:
+                from .drive_api import read_drive_text
+
+                tags_txt = read_drive_text(TAGS_NAME)
+            except Exception:
+                pass
+            if tags_txt:
+                rep = postclose.audit_day(tags_txt, mem, watcher_log=wlog, overnight=ov)
+                (sdir / "last_audit.txt").write_text(postclose.render_audit(rep), encoding="utf-8")
+                notify.daily_trader_summary(engine.db, rep)
+    except Exception:
+        pass
     return 0
 
 
@@ -1151,6 +1175,40 @@ def cmd_dossier(args) -> int:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     print(text)
+    return 0
+
+
+def cmd_audit_day(args) -> int:
+    """Run the post-close daily audit over Drive tags, Trade Memory, watcher.log, and overnight.json."""
+    import json as _json
+
+    from . import postclose
+    from .drive_api import read_drive_text
+    from .journal import MEMORY_NAME, TAGS_NAME, state_dir
+
+    sdir = state_dir()
+    tags_txt = ""
+    mem: dict = {}
+    try:
+        tags_txt = read_drive_text(TAGS_NAME)
+    except Exception as exc:
+        print(f"(Could not read Drive {TAGS_NAME}: {exc})")
+    try:
+        raw_mem = read_drive_text(MEMORY_NAME)
+        if raw_mem:
+            mem = _json.loads(raw_mem)
+    except Exception:
+        local_mem = sdir / "watcher_memory.json"
+        if local_mem.exists():
+            mem = _json.loads(local_mem.read_text(encoding="utf-8"))
+    wlog = (sdir / "watcher.log").read_text(encoding="utf-8") if (sdir / "watcher.log").exists() else ""
+    ov_path = sdir / "overnight.json"
+    ov = _json.loads(ov_path.read_text(encoding="utf-8")) if ov_path.exists() else None
+    rep = postclose.audit_day(tags_txt, mem, watcher_log=wlog, overnight=ov)
+    rendered = postclose.render_audit(rep)
+    sdir.mkdir(parents=True, exist_ok=True)
+    (sdir / "last_audit.txt").write_text(rendered, encoding="utf-8")
+    print(rendered)
     return 0
 
 
@@ -2261,6 +2319,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("dossier", help="print the pre-digested StockSage Dossier (catalysts, setups, macro)")
     p.add_argument("--refresh", action="store_true", help="rebuild the dossier fresh before printing")
     p.set_defaults(func=cmd_dossier)
+
+    p = sub.add_parser("audit-day", help="run the post-close daily audit over runs, ideas, watcher, and overnight test")
+    p.set_defaults(func=cmd_audit_day)
 
     p = sub.add_parser("congresslab", help="do senators' disclosed stock purchases beat the market?")
     p.add_argument("--source", default=None, help="a folder with the Senate data set (instead of downloading it)")

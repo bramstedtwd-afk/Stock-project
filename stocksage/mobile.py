@@ -176,6 +176,41 @@ def live_text(now=None, folder: Path | None = None) -> str:
     return "\n".join(lines)
 
 
+def _status_chips(folder: Path, now: float) -> list[str]:
+    """Compact read-only status pills from local state files (zero network/broker calls)."""
+    import json
+    from datetime import datetime, timezone
+
+    chips: list[str] = []
+    try:
+        state = json.loads((folder / "watcher_state.json").read_text(encoding="utf-8"))
+        from . import watcher
+
+        checked = watcher._when(state.get("checked"))
+        if checked:
+            ago = max(0, int((datetime.fromtimestamp(now, timezone.utc) - checked).total_seconds() // 60))
+            chips.append(f"Watcher: {ago}m ago")
+        fires = state.get("fires_today")
+        if fires is not None:
+            chips.append(f"Wake-ups: {int(fires)}/{watcher.DAILY_CAP}")
+    except Exception:
+        pass
+    try:
+        mem = json.loads((folder / "watcher_memory.json").read_text(encoding="utf-8"))
+        watches = len(mem.get("idea_watch") or [])
+        if watches:
+            chips.append(f"Entry watches: {watches}")
+        reg = mem.get("regime_now")
+        if reg:
+            chips.append(f"Regime: {reg}")
+        arenas = ((mem.get("paper") or {}).get("arenas") or {}).get("closed")
+        if arenas:
+            chips.append(f"Paper Arena: {arenas} closed")
+    except Exception:
+        pass
+    return chips
+
+
 def render_page(now: float | None = None, path: Path | None = None) -> str:
     path = path or sheet_path()
     now = now or time.time()
@@ -184,7 +219,7 @@ def render_page(now: float | None = None, path: Path | None = None) -> str:
         live = live_text(folder=path.parent)
     except Exception:                         # the overview must never take the sheet down with it
         live = ""
-    live_block = (f'<pre id="live">{html.escape(live)}</pre>' if live else "")
+    live_block = (f'<section id="live-sec" class="card"><h2>Live Watch</h2><pre id="live">{html.escape(live)}</pre></section>' if live else "")
     try:
         text = path.read_text(encoding="utf-8")
         age_h = (now - path.stat().st_mtime) / 3600.0
@@ -197,13 +232,50 @@ def render_page(now: float | None = None, path: Path | None = None) -> str:
         text = ("No sheet yet.\n\nOn the computer run:\n    .\\start.bat today\n"
                 "then reload this page.")
         stamp = "Nothing saved yet"
-    trades, jump = "", ""
-    try:                                     # the trader's record, if the trade memory has been built here
-        report = (path.parent / "trades.txt").read_text(encoding="utf-8")
-        trades = f'<h2 id="trades">Trades</h2><pre>{html.escape(report)}</pre>'
-        jump = '<p><a href="#trades">Jump to the trader\'s grades and recent trades</a></p>'
+
+    nav_links = ['<a href="#sheet">Sheet</a>']
+    if live:
+        nav_links.insert(0, '<a href="#live-sec">Live</a>')
+
+    dossier_block = ""
+    try:
+        d_text = (path.parent / "dossier.md").read_text(encoding="utf-8")
+        if d_text.strip():
+            nav_links.append('<a href="#dossier">Dossier</a>')
+            dossier_block = (
+                '<details id="dossier" class="card"><summary>Proactive Scout Dossier</summary>'
+                f'<pre>{html.escape(d_text)}</pre></details>'
+            )
     except OSError:
         pass
+
+    trades = ""
+    try:                                     # the trader's record, if the trade memory has been built here
+        report = (path.parent / "trades.txt").read_text(encoding="utf-8")
+        nav_links.append('<a href="#trades">Trades</a>')
+        trades = f'<section id="trades" class="card"><h2>Trades &amp; Paper Arena</h2><pre>{html.escape(report)}</pre></section>'
+    except OSError:
+        pass
+
+    audit_block = ""
+    try:
+        a_text = (path.parent / "last_audit.txt").read_text(encoding="utf-8")
+        if a_text.strip():
+            nav_links.append('<a href="#audit">Audit</a>')
+            audit_block = (
+                '<details id="audit" class="card"><summary>Post-Close Daily Audit</summary>'
+                f'<pre>{html.escape(a_text)}</pre></details>'
+            )
+    except OSError:
+        pass
+
+    chips = _status_chips(path.parent, now)
+    chips_html = (
+        '<div class="chips">' + "".join(f'<span class="chip">{html.escape(c)}</span>' for c in chips) + "</div>"
+        if chips else ""
+    )
+    nav_html = '<nav class="pills">' + "".join(nav_links) + "</nav>"
+
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -211,18 +283,25 @@ def render_page(now: float | None = None, path: Path | None = None) -> str:
 <meta name="robots" content="noindex">
 <title>StockSage</title>
 <style>
-:root {{ --bg:#fff; --fg:#14181f; --muted:#5b6575; --warn:#a15c00; --line:#d9dee7; }}
-@media (prefers-color-scheme: dark) {{ :root {{ --bg:#0f1319; --fg:#e8ecf2; --muted:#9aa5b6; --warn:#f0b35a; --line:#2a3240; }} }}
+:root {{ --bg:#f5f7fb; --card:#ffffff; --fg:#14181f; --muted:#5b6575; --warn:#a15c00; --line:#d9dee7; --pill:#e9eef6; }}
+@media (prefers-color-scheme: dark) {{ :root {{ --bg:#0b0f14; --card:#131922; --fg:#e8ecf2; --muted:#9aa5b6; --warn:#f0b35a; --line:#273040; --pill:#1c2533; }} }}
 body {{ margin:0; background:var(--bg); color:var(--fg); font:15px/1.45 system-ui, sans-serif; }}
-main {{ padding:12px 16px 48px; max-width:760px; margin:auto; }}
-.stamp {{ color:var(--muted); font-size:13px; border-bottom:1px solid var(--line); padding-bottom:8px; }}
+main {{ padding:12px 14px 48px; max-width:780px; margin:auto; }}
+.stamp {{ color:var(--muted); font-size:13px; padding-bottom:8px; }}
+.pills {{ position:sticky; top:0; z-index:5; display:flex; gap:8px; flex-wrap:wrap; background:var(--bg); padding:8px 0; border-bottom:1px solid var(--line); margin-bottom:10px; }}
+.pills a {{ text-decoration:none; color:inherit; background:var(--pill); padding:4px 10px; border-radius:999px; font-size:13px; font-weight:600; }}
+.chips {{ display:flex; gap:6px; flex-wrap:wrap; margin:8px 0 12px; }}
+.chip {{ background:var(--pill); color:var(--muted); padding:3px 9px; border-radius:6px; font-size:12px; }}
+.card {{ background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin:12px 0; }}
+summary {{ cursor:pointer; font-weight:600; font-size:15px; }}
 .warn {{ color:var(--warn); font-weight:600; }}
-h2 {{ font-size:16px; margin:24px 0 4px; border-top:1px solid var(--line); padding-top:12px; }}
+h2 {{ font-size:15px; margin:0 0 8px; padding-bottom:6px; border-bottom:1px solid var(--line); }}
 a {{ color:inherit; }}
-pre {{ white-space:pre-wrap; word-wrap:break-word; font:13.5px/1.5 ui-monospace, Menlo, Consolas, monospace; }}
+pre {{ white-space:pre-wrap; word-wrap:break-word; margin:0; font:13px/1.48 ui-monospace, Menlo, Consolas, monospace; }}
+button {{ background:var(--pill); color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:8px 14px; font-weight:600; cursor:pointer; }}
 </style></head><body><main>
-<div class="stamp">StockSage &middot; {html.escape(stamp)} &middot; read-only</div>
-{jump}{banner}{live_block}<pre>{html.escape(text)}</pre>{trades}
+<div class="stamp"><strong>StockSage</strong> &middot; {html.escape(stamp)} &middot; read-only</div>
+{nav_html}{chips_html}{banner}{live_block}{dossier_block}<section id="sheet" class="card"><h2>Today</h2><pre>{html.escape(text)}</pre></section>{trades}{audit_block}
 <button onclick="location.reload()">Reload</button>
 <script>
 // Refresh the live overview each minute: a GET of plain text, shown as text (never as HTML).

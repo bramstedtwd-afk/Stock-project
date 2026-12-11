@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import analogs as analog_mod
@@ -432,6 +432,100 @@ def roth_first_notes(accounts: list[AccountSheet]) -> list[str]:
     return out
 
 
+def tax_loss_candidates(positions: list[dict], min_loss_dollars: float = 50.0,
+                        min_loss_pct: float = -0.05) -> list[str]:
+    """Flag taxable positions with material unrealized losses for year-end tax-loss harvesting."""
+    out = []
+    for p in positions or []:
+        t = str(p.get("ticker") or "").upper()
+        shares = float(p.get("shares") or p.get("quantity") or 0)
+        price = float(p.get("price") or 0)
+        avg = float(p.get("avg_cost") or 0)
+        if not t or shares <= 0 or price <= 0 or avg <= 0 or price >= avg:
+            continue
+        pct = price / avg - 1.0
+        loss = (price - avg) * shares
+        if pct <= min_loss_pct and loss <= -abs(min_loss_dollars):
+            out.append(
+                f"Tax-loss candidate {t}: down {pct:.1%} (~${-loss:,.0f} unrealized loss from "
+                f"${avg:,.2f} avg cost) — selling before year-end can offset gains (wait 30 days before rebuying)."
+            )
+    return out
+
+
+def wash_sale_timers(db, now: datetime | None = None) -> list[str]:
+    """Check recent taxable-window sells (last 30 days) and report days left until wash-sale window clears."""
+    if db is None:
+        return []
+    now = now or datetime.now()
+    cutoff = (now.date() - timedelta(days=30)).isoformat() if hasattr(now, "date") else ""
+    try:
+        rows = db.conn.execute(
+            "SELECT ticker, side, quantity, price, executed_at FROM rh_orders "
+            "WHERE executed_at >= ? ORDER BY executed_at ASC",
+            (cutoff,),
+        ).fetchall()
+    except Exception:
+        return []
+    avg_buy: dict[str, list[tuple[float, float]]] = {}
+    recent_losses: dict[str, str] = {}
+    for r in rows:
+        t = str(r["ticker"] or "").upper()
+        side = str(r["side"] or "").lower()
+        qty, px = float(r["quantity"] or 0), float(r["price"] or 0)
+        at = str(r["executed_at"] or "")[:10]
+        if side == "buy" and qty > 0 and px > 0:
+            avg_buy.setdefault(t, []).append((qty, px))
+        elif side == "sell" and qty > 0 and px > 0 and t in avg_buy:
+            tot_q = sum(q for q, _ in avg_buy[t])
+            if tot_q > 0:
+                avg_p = sum(q * p for q, p in avg_buy[t]) / tot_q
+                if px < avg_p:
+                    recent_losses[t] = at
+    out = []
+    today_d = now.date()
+    for t, sold_day in sorted(recent_losses.items()):
+        try:
+            sold_d = datetime.fromisoformat(sold_day).date()
+        except ValueError:
+            continue
+        days_since = (today_d - sold_d).days
+        if 0 <= days_since < 30:
+            left = 30 - days_since
+            out.append(f"Wash-sale timer {t}: sold at a loss {sold_day} ({left} day(s) left before 30-day window clears).")
+    return out
+
+
+def concentration_stress(accounts: list[dict], shock: float = -0.20) -> list[str]:
+    """Portfolio-wide stress note for any single non-index stock above 20% of combined holdings."""
+    from .actions import INDEX_FUNDS
+
+    by_ticker: dict[str, float] = {}
+    total = 0.0
+    for entry in accounts or []:
+        for p in entry.get("positions") or []:
+            t = str(p.get("ticker") or "").upper()
+            val = float(p.get("market_value") or p.get("equity") or (float(p.get("shares") or p.get("quantity") or 0) * float(p.get("price") or 0)))
+            if t and val > 0:
+                by_ticker[t] = by_ticker.get(t, 0.0) + val
+                total += val
+    if total <= 0:
+        return []
+    out = []
+    for t, val in sorted(by_ticker.items(), key=lambda kv: -kv[1]):
+        if t in INDEX_FUNDS:
+            continue
+        share = val / total
+        if share > 0.20:
+            hit_pct = share * shock
+            hit_dollars = val * abs(shock)
+            out.append(
+                f"Stress test: {t} is {share:.0%} of your total holdings — a {abs(shock):.0%} drop in {t} "
+                f"alone cuts your combined portfolio by {hit_pct:.1%} (~${hit_dollars:,.0f})."
+            )
+    return out
+
+
 ACCOUNT_WORDS = {"roth": "Roth IRA", "personal": "personal account", "agentic": "agentic account"}
 
 
@@ -575,6 +669,11 @@ def build_sheet(engine, client, suggestions=None, book="auto", news: bool = True
         acct.reinvest = _reinvest(acct)
         sheet.accounts.append(acct)
     sheet.tax_notes = roth_first_notes(sheet.accounts)
+    for entry in result["accounts"]:
+        if entry.get("manual") and entry.get("role") != "roth":
+            sheet.tax_notes += tax_loss_candidates(entry.get("positions") or [])
+    sheet.tax_notes += wash_sale_timers(engine.db, now)
+    sheet.warnings += concentration_stress(result["accounts"])
     sheet.invest = invest_line(engine.db, now)
     if any(d.verb == "BUY" for a in sheet.accounts for d in a.directives):
         sheet.notes.append(lab_status(engine.db))
