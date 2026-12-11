@@ -353,6 +353,12 @@ def read_ranges(state: dict, now: datetime, reader=None) -> dict:
                 state["ranges"] = got
             if brief.get("candidates") or brief.get("focus"):
                 state["setups"] = setups_from_brief(brief)
+            try:
+                from .journal import state_dir
+
+                (state_dir() / "watcher_brief.json").write_text(raw, encoding="utf-8")
+            except Exception:
+                pass
         except Exception as exc:
             log(f"could not read the brief's daily ranges ({type(exc).__name__}); keeping the last ones")
     return state.get("ranges") or {}
@@ -441,7 +447,7 @@ def _fresh(q: dict | None, now: datetime) -> dict | None:
 
 def check(state: dict, now: datetime, held: list[dict], quote, crypto_quote, news,
           account: dict | None = None, names=None, ranges: dict | None = None,
-          tuned: dict | None = None) -> list[str]:
+          tuned: dict | None = None, triage=None) -> list[str]:
     """Plain-language events since the last check. Updates `state` so each fires once."""
     from .journal import DAILY_LOSS_LIMIT, is_crypto
 
@@ -595,7 +601,11 @@ def check(state: dict, now: datetime, held: list[dict], quote, crypto_quote, new
                     known = len(words) > 1             # no name known: do not filter on it (better a spare wake-up)
                     if fresh and not first_look and material(item["title"]) and \
                             (not known or about_company(item["title"], words)):
-                        events.append(f"NEWS: {h['ticker']}: {item['title']} ({item['source']})")
+                        judge = triage or triage_headline
+                        if judge(item["title"], h["ticker"]):
+                            events.append(f"NEWS: {h['ticker']}: {item['title']} ({item['source']})")
+                        else:
+                            log(f"AI triage skipped noise headline for {h['ticker']}: {item['title'][:80]}")
         state["news_seen"] = list(seen)[-500:]
     return events
 
@@ -984,6 +994,116 @@ def _clean_headline(title: str) -> str:
     return (title or "").replace("\u2018", "'").replace("\u2019", "'").replace("\u201c", '"').replace("\u201d", '"')
 
 
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+
+
+def triage_headline(title: str, ticker: str, poster=None) -> bool:
+    """Optional Gemini Flash gatekeeper for NEWS wake-ups. Returns True when unconfigured
+    or on any error/timeout; suppresses ONLY on an explicit 'NO' answer."""
+    key = (os.environ.get("STOCKSAGE_GEMINI_KEY") or os.environ.get("GEMINI_API_KEY") or "").strip()
+    if not key and poster is None:
+        return True
+    prompt = (
+        f"Ticker: {ticker}\nHeadline: {_clean_headline(title)}\n"
+        "Is this a genuine corporate/market-moving event for this company (earnings, guidance, "
+        "merger/deal, FDA/trial, SEC filing, contract, executive change, concrete analyst upgrade/downgrade), "
+        "rather than opinion commentary, clickbait, listicle, or noise? Reply ONLY YES or NO."
+    )
+    try:
+        if poster is not None:
+            reply = str(poster(prompt) or "")
+        else:
+            import urllib.request
+
+            body = json.dumps({"contents": [{"parts": [{"text": prompt}]}],
+                               "generationConfig": {"maxOutputTokens": 4, "temperature": 0}}).encode()
+            req = urllib.request.Request(
+                f"{GEMINI_URL}?key={key}",
+                data=body,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                data = json.loads(resp.read().decode("utf-8", "replace"))
+            cands = data.get("candidates") or []
+            parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
+            reply = str((parts[0].get("text") if parts else "") or "")
+        word = reply.strip().upper().split()[0] if reply.strip() else ""
+        return word != "NO"
+    except Exception:
+        return True
+
+
+OPTION_CONTRACT_RE = re.compile(r"^([A-Z]{1,6})(\d{6})([CP])(\d+(?:\.\d+)?)(?:/(\d+(?:\.\d+)?))?$")
+
+
+def option_positions(memory: dict) -> list[dict]:
+    """Parse open option/spread contracts from trade memory so underlying moves can be guarded."""
+    out = []
+    seen = set()
+    for lot in (memory or {}).get("open") or []:
+        contract = str(lot.get("ticker") or "").upper().strip()
+        if not contract or contract in seen:
+            continue
+        m = OPTION_CONTRACT_RE.match(contract)
+        if not m:
+            continue
+        seen.add(contract)
+        out.append({
+            "contract": contract,
+            "underlying": m.group(1),
+            "expiry": m.group(2),
+            "kind": m.group(3),
+            "long_strike": float(m.group(4)),
+            "short_strike": float(m.group(5)) if m.group(5) else None,
+        })
+    return out
+
+
+def option_events(state: dict, now: datetime, options: list[dict], quote,
+                  ranges: dict | None = None) -> list[str]:
+    """Minute-by-minute underlying price protection for open options and vertical spreads."""
+    if not options or not regular_session(now):
+        return []
+    day = now.astimezone(ET).date().isoformat()
+    if state.get("option_day") != day:
+        state["option_day"] = day
+        state["optioned"] = []
+    done = set(state.get("optioned") or [])
+    events: list[str] = []
+    cache: dict[str, dict | None] = {}
+    for opt in options:
+        c = opt["contract"]
+        if c in done:
+            continue
+        u = opt["underlying"]
+        if u not in cache:
+            try:
+                cache[u] = _fresh(quote(u), now)
+            except Exception:
+                cache[u] = None
+        q = cache[u]
+        if not q:
+            continue
+        px, chg = q["price"], q.get("day_change")
+        short_k = opt["short_strike"]
+        if short_k is not None:
+            breached = (opt["kind"] == "C" and px >= short_k) or (opt["kind"] == "P" and px <= short_k)
+            if breached:
+                done.add(c)
+                events.append(f"OPTION: {c}: {u} at {px:.2f} reached short strike {short_k:g} — review spread/assignment risk")
+                continue
+        if chg is not None:
+            atr = float((ranges or {}).get(u) or 0.02)
+            bar = max(0.04, 2.0 * atr)
+            against = (opt["kind"] == "C" and chg <= -bar) or (opt["kind"] == "P" and chg >= bar)
+            if against:
+                done.add(c)
+                events.append(f"OPTION: {c}: {u} moved {chg:+.1%} against your {opt['kind']} position — review premium stop")
+    state["optioned"] = sorted(done)[-40:]
+    return events
+
+
 def material(title: str) -> bool:
     """Does the headline report something that can move the price? Of the first 28
     wake-ups about 20 were headlines, most of them comparisons ("Oracle vs. Alphabet:
@@ -1241,7 +1361,7 @@ def reask_stops(state: dict, now: datetime, memory: dict, push=None) -> list[str
 
 def tick(state: dict, now: datetime, *, quote, crypto_quote, news, memory: dict, post=None,
          push=None, names=None, ranges: dict | None = None, events: dict | None = None,
-         kinds=None, dividend=None) -> str | None:
+         kinds=None, dividend=None, triage=None) -> str | None:
     """One check. Returns the message that was sent, or None. `events` is the calendar
     packet from read_events (None: no pre-event reviews). `kinds` is only for the
     scenario lab, which replays older trigger sets on the same prices: the wake-up kinds
@@ -1253,12 +1373,13 @@ def tick(state: dict, now: datetime, *, quote, crypto_quote, news, memory: dict,
     scheduled = events
     reask_stops(state, now, memory, push)
     events = check(state, now, held, quote, crypto_quote, news, account=account_view(memory, now), names=names,
-                   ranges=ranges, tuned=tuned)
+                   ranges=ranges, tuned=tuned, triage=triage)
     state["checked"] = now.isoformat()
     try:                                        # the wider view must never cost a STOP its wake-up
         events += entry_events(state, now, memory, held, quote, crypto_quote)
         events += pre_events(state, now, held, scheduled or {})
         events += setup_events(state, now, memory, held, quote, dividend)
+        events += option_events(state, now, option_positions(memory), quote, ranges=ranges)
     except Exception as exc:
         log(f"idea and calendar checks failed ({type(exc).__name__}: {exc})")
     if kinds is not None:
@@ -1648,6 +1769,16 @@ def practice(state: dict, now: datetime, memory: dict, http=None) -> list[str]:
     state["practice_at"] = now.isoformat()
     try:
         done = paper.mirror(memory.get("ideas_recent") or [], state, now, http=http)
+        try:
+            from .journal import state_dir
+
+            bpath = state_dir() / "watcher_brief.json"
+            if bpath.exists():
+                brief = json.loads(bpath.read_text(encoding="utf-8"))
+                cands = paper.arena_candidates(brief, memory)
+                done += paper.mirror_arenas(cands, state, now, http=http)
+        except Exception as exc:
+            log(f"paper arena skipped ({type(exc).__name__})")
     except paper.NotPaper as exc:
         log(f"practice trades stopped: {exc}")
         return []

@@ -40,6 +40,9 @@ MAX_POSITION = 0.20    # and never puts more than a fifth of it in one name
 MIN_TO_JUDGE = 10
 LEVELS = ("HIGH", "MEDIUM", "LOW")
 CLIENT_RE = re.compile(r"^ss-(HIGH|MEDIUM|LOW)-([a-z]+)-")
+ARENA_RE = re.compile(r"^ar-([a-z0-9_]+)-([a-z]+)-")
+ARENA_DAILY_CAP = 6
+ARENA_PROMOTE_N = 40
 
 
 class NotPaper(RuntimeError):
@@ -246,7 +249,208 @@ def record(http=None) -> dict:
     """The paper record for the trade memory (journal calls this where the keys exist)."""
     account(http)
     orders = _call("GET", "/v2/orders?status=closed&limit=500&nested=true&direction=desc", http=http)
-    return summarize(trades(orders if isinstance(orders, list) else []))
+    raw = orders if isinstance(orders, list) else []
+    out = summarize(trades(raw))
+    arenas = summarize_arenas(arena_trades(raw))
+    if arenas.get("closed"):
+        out["arenas"] = arenas
+    return out
+
+
+# --- Strategy Arena: competing automated paper hypotheses (PA... only) ---------
+
+def _valid_bracket_levels(item: dict) -> tuple[float, float, float] | None:
+    try:
+        px = float(item.get("price") or 0)
+        stop = float(item.get("stop") or 0)
+        target = float(item.get("target") or 0)
+    except (TypeError, ValueError):
+        return None
+    if px > 0 and stop > 0 and target > 0 and stop < px < target:
+        return px, stop, target
+    return None
+
+
+def arena_candidates(brief: dict | None, memory: dict | None = None) -> list[dict]:
+    """Select competing Strategy Arena candidates from the live brief and memory."""
+    brief = brief or {}
+    evidence = brief.get("evidence") or {}
+    regime = str(((brief.get("market") or {}).get("regime") or {}).get("label") or "").lower()
+    filings = (brief.get("filings") or {}).get("filings") or []
+    bad_8k = {
+        str(f.get("ticker") or "").upper()
+        for f in filings
+        if any(code in (f.get("items") or []) for code in ("1.02", "2.05", "4.02"))
+    }
+    by_ticker: dict[str, dict] = {}
+    for grp in ("focus", "candidates"):
+        for item in brief.get(grp) or []:
+            t = str(item.get("ticker") or "").upper()
+            if t and t not in by_ticker:
+                by_ticker[t] = item
+
+    out: list[dict] = []
+    # 1. brain_ok: BUY picks in up/mixed regimes with non-negative look-alikes
+    if regime in ("up", "mixed"):
+        for t, item in by_ticker.items():
+            if item.get("earnings_blackout") or "BUY" not in str(item.get("verdict") or "").upper():
+                continue
+            ev = (evidence.get(t) or {}).get("buy") or {}
+            if ev.get("edge") is not None and ev["edge"] < 0 and not ev.get("backed"):
+                continue
+            lv = _valid_bracket_levels(item)
+            if lv:
+                px, stop, target = lv
+                out.append({"arena": "brain_ok", "ticker": t, "setup": "brain", "price": px, "stop": stop, "target": target})
+
+    # 2. quality_drop: quality BUY/HOLD stocks down 4%+ today with no negative 8-K
+    for t, item in by_ticker.items():
+        if item.get("earnings_blackout") or t in bad_8k:
+            continue
+        verdict = str(item.get("verdict") or "").upper()
+        if "BUY" not in verdict and "HOLD" not in verdict:
+            continue
+        chg = item.get("change_1d") if item.get("change_1d") is not None else item.get("day_change")
+        try:
+            if chg is None or float(chg) > -0.04:
+                continue
+        except (TypeError, ValueError):
+            continue
+        lv = _valid_bracket_levels(item)
+        if lv:
+            px, stop, target = lv
+            out.append({"arena": "quality_drop", "ticker": t, "setup": "drop", "price": px, "stop": stop, "target": target})
+
+    # 3. catalyst: trials, notable contracts, or insider clusters with valid levels in brief
+    cat_tickers: list[tuple[str, str]] = []
+    for ch in (brief.get("trials") or {}).get("changes") or []:
+        if ch.get("kind") in ("results", "completed") and ch.get("ticker"):
+            cat_tickers.append((str(ch["ticker"]).upper(), "trial"))
+    for c in (brief.get("contracts") or {}).get("notable") or []:
+        if c.get("ticker"):
+            cat_tickers.append((str(c["ticker"]).upper(), "contract"))
+    for cl in (brief.get("filings") or {}).get("insider_clusters") or []:
+        if cl.get("ticker"):
+            cat_tickers.append((str(cl["ticker"]).upper(), "insider"))
+    seen_cat = set()
+    for t, setup in cat_tickers:
+        if t in seen_cat or t not in by_ticker:
+            continue
+        seen_cat.add(t)
+        lv = _valid_bracket_levels(by_ticker[t])
+        if lv:
+            px, stop, target = lv
+            out.append({"arena": "catalyst", "ticker": t, "setup": setup, "price": px, "stop": stop, "target": target})
+    return out
+
+
+def mirror_arenas(candidates: list[dict], state: dict, now: datetime | None = None, http=None) -> list[str]:
+    """Place competing Strategy Arena bracket trades on Alpaca PAPER only (0.5% risk each)."""
+    now = now or datetime.now(timezone.utc)
+    if not candidates or not _regular_session(now):
+        return []
+    book = state.setdefault("arena", {})
+    done = book.setdefault("done", {})
+    today = now.date().isoformat()
+    sent_today = sum(1 for v in done.values() if v.get("day") == today and v.get("sent"))
+    out: list[str] = []
+    for cand in candidates:
+        if sent_today >= ARENA_DAILY_CAP:
+            break
+        arena = re.sub(r"[^a-z0-9_]", "", str(cand.get("arena") or "").lower()) or "other"
+        setup = re.sub(r"[^a-z]", "", str(cand.get("setup") or "").lower()) or "other"
+        ticker = str(cand.get("ticker") or "").upper()
+        key = f"{arena}|{ticker}"
+        if not ticker or key in done:
+            continue
+        try:
+            acct = account(http)
+            equity = float(acct.get("equity") or 0)
+            price = last_price(ticker, http)
+            stop, target = float(cand["stop"]), float(cand["target"])
+            if not price or not (stop < price < target):
+                done[key] = {"day": today, "sent": False, "why": f"price {price} outside stop/target"}
+                continue
+            qty = math.floor(min(equity * RISK / (price - stop), equity * MAX_POSITION / price))
+            if qty < 1:
+                done[key] = {"day": today, "sent": False, "why": "stop too wide for whole share"}
+                continue
+            body = {
+                "symbol": ticker,
+                "qty": str(qty),
+                "side": "buy",
+                "type": "market",
+                "time_in_force": "gtc",
+                "order_class": "bracket",
+                "take_profit": {"limit_price": round(target, 2)},
+                "stop_loss": {"stop_price": round(stop, 2)},
+                "client_order_id": f"ar-{arena}-{setup}-{ticker}-{now:%Y%m%d%H%M%S}",
+            }
+            _call("POST", "/v2/orders", body, http=http)
+            done[key] = {"day": today, "sent": True}
+            sent_today += 1
+            out.append(f"arena {arena}: {ticker} ({setup}), stop {stop:g}, target {target:g}")
+        except NotPaper:
+            raise
+        except Exception as exc:
+            done[key] = {"day": today, "sent": False, "why": f"{type(exc).__name__}: {str(exc)[:80]}"}
+    cut = now.date().toordinal() - 7
+    book["done"] = {k: v for k, v in done.items() if datetime.fromisoformat(v["day"]).toordinal() >= cut}
+    return out
+
+
+def arena_trades(orders: list[dict]) -> list[dict]:
+    """Closed Strategy Arena bracket orders -> entry, exit, R, arena, setup."""
+    out = []
+    for o in orders or []:
+        m = ARENA_RE.match(str(o.get("client_order_id") or ""))
+        if not m or o.get("status") != "filled" or not o.get("filled_avg_price"):
+            continue
+        entry = float(o["filled_avg_price"])
+        stop = exit_fill = exit_at = None
+        for leg in o.get("legs") or []:
+            if leg.get("stop_price"):
+                stop = float(leg["stop_price"])
+            if leg.get("status") == "filled" and leg.get("filled_avg_price"):
+                exit_fill, exit_at = float(leg["filled_avg_price"]), leg.get("filled_at")
+        if exit_fill is None or not stop or stop >= entry:
+            continue
+        out.append({
+            "ticker": o.get("symbol"),
+            "arena": m.group(1),
+            "setup": m.group(2),
+            "entry": entry,
+            "exit": exit_fill,
+            "r": round((exit_fill - entry) / (entry - stop), 2),
+            "opened": o.get("filled_at"),
+            "closed": exit_at,
+        })
+    return out
+
+
+def summarize_arenas(closed: list[dict]) -> dict:
+    by_arena = {}
+    for a in sorted({r["arena"] for r in closed}):
+        g = _group([r for r in closed if r["arena"] == a])
+        g["promote_ready"] = bool(g["trades"] >= ARENA_PROMOTE_N and (g.get("t") or 0) >= 2.5 and g["avg_r"] > 0)
+        by_arena[a] = g
+    return {
+        "closed": len(closed),
+        "by_arena": by_arena,
+        "as_of": datetime.now(timezone.utc).isoformat(timespec="minutes"),
+        "recent": sorted(closed, key=lambda r: str(r.get("closed")), reverse=True)[:8],
+    }
+
+
+def arena_lines(p: dict | None) -> list[str]:
+    arenas = (p or {}).get("arenas") if isinstance(p, dict) and "arenas" in p else p
+    if not arenas or not arenas.get("closed"):
+        return []
+    out = ["", f"PAPER ARENA (competing strategies on Alpaca paper, 0.5% risk each): {arenas['closed']} closed"]
+    for name, g in (arenas.get("by_arena") or {}).items():
+        tag = "  [PROMOTE CANDIDATE]" if g.get("promote_ready") else ""
+        out.append(f"  arena {name:<14}{g['trades']:>4} trades, won {g['won'] * 100:.0f}%, avg {g['avg_r']:+.2f}R: {g['verdict']}{tag}")
+    return out
 
 
 def lines(p: dict | None) -> list[str]:

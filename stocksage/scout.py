@@ -167,6 +167,10 @@ def _candidates_and_wisdom_section(brief: dict, memory: dict) -> list[str]:
         lines.append("- **Lean into:** " + "; ".join(wisdom["do_more"][:3]))
     if wisdom.get("do_less"):
         lines.append("- **Blocked / do less:** " + "; ".join(wisdom["do_less"][:4]))
+    arenas = ((memory.get("paper") or {}).get("arenas") or {}).get("by_arena") or {}
+    if arenas:
+        bits = [f"`{k}` {g['avg_r']:+.2f}R ({g['trades']})" for k, g in arenas.items()]
+        lines.append("- **Paper Arena:** " + " · ".join(bits))
 
     evidence = brief.get("evidence") or {}
     vol_map = brief.get("vol") or {}

@@ -1435,6 +1435,7 @@ def render_text(summary: dict) -> str:
 
     lines += _fc.lines(summary.get("forecasts"))
     lines += _paper.lines(summary.get("paper"))
+    lines += _paper.arena_lines(summary.get("paper"))
     lines += ["", "OPEN NOW"]
     if not summary["open"]:
         lines.append("  Nothing open.")

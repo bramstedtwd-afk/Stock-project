@@ -444,6 +444,37 @@ def build_brief(
     except Exception as exc:
         log.warning("SEC filings skipped: %s", exc)
 
+    vol_map, corr_map = {}, {}
+    try:                 # HV/IV rank + expected 5d move for options/sizing, and 60d correlations vs holdings
+        from . import vol as vol_mod
+
+        cand_list = [f["ticker"] for f in focus] + [s.ticker for s in candidates[:top]]
+        held_list = [str(h).upper() for h in (holdings or []) if h]
+        histories: dict[str, list[float]] = {}
+        for t in dict.fromkeys([*cand_list, *held_list]):
+            try:
+                df = engine.market.history(t)
+                if df is not None and len(df):
+                    histories[t] = [float(x) for x in df["Close"].dropna().tolist()]
+            except Exception:
+                pass
+        live_mkt = type(engine.market).__name__ == "MarketData"
+        for idx_i, t in enumerate(dict.fromkeys(cand_list)):
+            closes = histories.get(t)
+            if not closes:
+                continue
+            px = closes[-1]
+            atm_iv = vol_mod.fetch_atm_iv(t, px) if (live_mkt and idx_i < 5) else None
+            vr = vol_mod.vol_rank(closes, atm_iv=atm_iv)
+            if vr:
+                vol_map[t] = vr
+            if held_list:
+                pairs = vol_mod.high_correlations(t, held_list, histories)
+                if pairs:
+                    corr_map[t] = [[h, r] for h, r in pairs]
+    except Exception as exc:
+        log.warning("volatility/correlation context skipped: %s", exc)
+
     return {
         "as_of": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "actions": packet_actions,
@@ -454,6 +485,8 @@ def build_brief(
         "contracts": contracts_packet,
         "trials": trials_packet,
         "filings": filings_packet,
+        "vol": vol_map,
+        "correlations": corr_map,
         "evidence": evidence,
         "ranges": ranges,
         "market": market_snapshot,

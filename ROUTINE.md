@@ -1,10 +1,23 @@
-# Agentic Trading Routine — Playbook (v52, 2026-12-10)
+# Agentic Trading Routine — Playbook (v53, 2026-12-10)
 
 The trader's complete operating manual. Read it from the Google Drive folder
 **"StockSage"**, file **exactly "StockSage Routine Playbook.md"** (find the
 folder first, then the file inside it; never a bare title search: stray copies
 elsewhere are stale by definition). State the version you loaded, from this
 header, at the top of every report.
+
+**v53: volatility/IV rank, correlation guard, option-underlying wake-ups & Paper Arena**
+(owner, 2026-12-10). (1) **Options intelligence:** `StockSage Brief.json` and
+`StockSage Dossier.md` now carry `vol` (HV/IV rank, expected 5-day move, and
+whether debit or credit spreads fit; section 9a). (2) **Correlation guard:**
+`confidence` warns with `CORRELATION NOTE` when a buy moves closely (`r >= 0.75`)
+with something you already hold (section 3). (3) **Option protection:** the
+watcher now checks open options' underlying stocks minute by minute and fires an
+`OPTION:` wake-up if a spread's short strike is reached or the stock moves 2+
+normal days against a long option (section 2a). (4) **Paper Arena:** Alpaca
+paper now forward-tests competing strategies (`brain_ok`, `quality_drop`,
+`catalyst`) alongside your practice trades (`PAPER ARENA` in the trade report).
+Start RUN lines with `v53:`.
 
 **v52: Proactive Scout dossier & live SEC EDGAR catalyst feed**
 (owner, 2026-12-10). Step 1 now also reads **`StockSage Dossier.md`** from the
@@ -321,7 +334,7 @@ reason; "no setup qualified" or "nothing fits as whole shares" is.
    from the screens, taken or not); a DEPOSIT if the owner added money.
 10. **Housekeeping** on the run starting 10:30-11:30 Eastern (section 11).
 11. **Report** in plain English (section 12), then the **RUN line** last,
-    starting with the playbook version: `v52: held PLD, bought ...`.
+    starting with the playbook version: `v53: held PLD, bought ...`.
 
 ## 2b. When the watcher is silent
 
@@ -523,7 +536,7 @@ memory and adds up the evidence:
   position should be at least about 10% of the account unless it is a LOW
   test or the crypto/options budget says less. Prefer **3 active positions**
   sized for whole shares (resting stop orders and all-session exits) whenever
-  splitting into 5 would force fractional shares on high-priced stocks. Positions already over the
+  splitting into 5 would force fractional shares on high-priced stocks. When `confidence` flags `CORRELATION NOTE` (`r >= 0.75` with an existing holding), avoid doubling the same bet. Positions already over the
   limit are not sold for this rule alone: let stops, targets and rotations
   bring the count down, and open nothing new until it is under the limit.
 
@@ -977,6 +990,10 @@ line. The owner applies for levels; never ask for one.
   no sensible contract fits, there is no trade: never stretch the budget.
   On a small account, favor `$1`–`$2` wide vertical spreads (or liquid
   stocks/ETFs under `$40`) so max loss stays inside the 10% budget.
+- **Volatility & spread type (v53):** check `brief.vol` (and the Dossier):
+  when vol is `cheap` (rank <= 30), favor debit spreads or long options; when
+  `expensive` (rank >= 70), favor credit spreads; when `normal`, prefer stock
+  or balanced spreads.
 - **Choosing the contract** (`get_option_chains`, `get_option_instruments`,
   `get_option_quotes`): 21 to 60 days to expiry; strike near the money
   (delta about 0.40-0.60); open interest 500+; bid-ask spread at most 10%
@@ -985,8 +1002,9 @@ line. The owner applies for levels; never ask for one.
   underlying's setup); NO means no trade.
 - **Orders:** regular hours only. `review_option_order`, then a limit at or
   near the mid; never a market order. Exit with a limit too.
-- **Exits** (the hourly run manages them; the watcher does not watch
-  options): sell when the premium has lost half (the stop), when it has
+- **Exits** (the hourly run manages premiums, and the watcher guards the
+  underlying price minute by minute for short-strike breaches or 2-ATR adverse
+  moves via `OPTION:` wake-ups): sell when the premium has lost half (the stop), when it has
   doubled (or raise the stop to break-even), when the reason has broken,
   or 7 days before expiry, whichever comes first.
 - **Tags:** the contract as one word, ticker + expiry YYMMDD + C or P +
@@ -1035,7 +1053,7 @@ Trade Tags.txt" yourself. Times are UTC, e.g. `2026-11-04T15:10Z`.
     IDEA | time | BUY or SELL | TICKER | setup word | price now | [LEVEL] entry <price> stop <price>, why (taken or not)
     DEPOSIT | time | amount (negative for a withdrawal)
     STOP | time | TICKER | new stop price | target price (optional) | why (optional)
-    RUN | time | account value | settled cash | v52: one plain sentence on what this run did
+    RUN | time | account value | settled cash | v53: one plain sentence on what this run did
     FORECAST | time | question id | my chance | market chance | the question (section 6c)
     RESOLVED | time | question id | YES or NO
 

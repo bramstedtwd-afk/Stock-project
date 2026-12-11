@@ -423,7 +423,20 @@ def for_trade(ticker: str, setup: str, *, side: str = "buy", play: str = "", con
     wash = _wash_sale(memory, ticker, side)
     if wash:
         out["reasons"].append(wash)
+    corr = _correlation_note(brief, ticker, side)
+    if corr:
+        out["reasons"].append(corr)
     return out
+
+
+def _correlation_note(brief: dict, ticker: str, side: str) -> str:
+    if side != "buy":
+        return ""
+    pairs = (brief.get("correlations") or {}).get(ticker.upper()) or []
+    if not pairs:
+        return ""
+    desc = ", ".join(f"{h} ({r:.2f})" for h, r in pairs[:3])
+    return f"CORRELATION NOTE: {ticker.upper()} moves closely with open holding(s) {desc}: avoid doubling the same bet"
 
 
 def _wash_sale(memory: dict, ticker: str, side: str) -> str:
