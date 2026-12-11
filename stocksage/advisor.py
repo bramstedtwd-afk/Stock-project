@@ -432,6 +432,18 @@ def build_brief(
     except Exception as exc:
         log.warning("crypto context skipped: %s", exc)
 
+    filings_packet = None
+    try:                 # live SEC 8-Ks and Form 4 insider clusters for held and candidate stocks
+        from . import filings
+        from .journal import state_dir
+
+        sec_tickers = list(dict.fromkeys(
+            [*(holdings or []), *(f["ticker"] for f in focus), *(s.ticker for s in candidates[:top])]
+        ))
+        filings_packet = filings.packet(sec_tickers, state_dir())
+    except Exception as exc:
+        log.warning("SEC filings skipped: %s", exc)
+
     return {
         "as_of": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "actions": packet_actions,
@@ -441,6 +453,7 @@ def build_brief(
         "live": live_packet,
         "contracts": contracts_packet,
         "trials": trials_packet,
+        "filings": filings_packet,
         "evidence": evidence,
         "ranges": ranges,
         "market": market_snapshot,
@@ -1101,6 +1114,17 @@ def publish_brief(
     brief_path.write_text(json.dumps(packet, indent=2), encoding="utf-8")
     written = [str(brief_path)]
 
+    try:
+        from . import scout
+
+        dossier_text = scout.build_dossier(packet, _load_trade_memory(), packet.get("filings"))
+        _write_local_dossier(dossier_text)
+        dossier_path = out_dir / scout.DOSSIER_NAME
+        dossier_path.write_text(dossier_text, encoding="utf-8")
+        written.append(str(dossier_path))
+    except Exception as exc:
+        log.warning("dossier skipped: %s", exc)
+
     if include_playbook and ROUTINE_PATH.exists():
         dest = out_dir / "StockSage Routine Playbook.md"
         dest.write_text(playbook_for_publishing(), encoding="utf-8")
@@ -1152,6 +1176,32 @@ def carry_forward_picks(packet: dict, previous: dict | None) -> dict:
     return out
 
 
+def _load_trade_memory() -> dict:
+    import json
+
+    from .journal import state_dir
+
+    for name in ("trade_memory.json", "watcher_memory.json"):
+        p = state_dir() / name
+        if p.exists():
+            try:
+                return json.loads(p.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                pass
+    return {}
+
+
+def _write_local_dossier(text: str) -> None:
+    from .journal import state_dir
+
+    try:
+        d = state_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "dossier.md").write_text(text, encoding="utf-8")
+    except OSError:
+        pass
+
+
 def publish_brief_via_api(
     engine: Engine,
     tickers: list[str] | None = None,
@@ -1193,7 +1243,15 @@ def publish_brief_via_api(
     snap = export_brain(
         _Path(STATE_DIR) / "publish-snapshot.db", db_path=engine.db.path
     )
-    result = publish_via_api(json.dumps(packet, indent=2), playbook_text, snap)
+    dossier_text = None
+    try:
+        from . import scout
+
+        dossier_text = scout.build_dossier(packet, _load_trade_memory(), packet.get("filings"))
+        _write_local_dossier(dossier_text)
+    except Exception as exc:
+        log.warning("dossier skipped: %s", exc)
+    result = publish_via_api(json.dumps(packet, indent=2), playbook_text, snap, dossier_text=dossier_text)
     try:                     # the routine's tag file must be created by this app to be readable later
         from .drive_api import read_or_create_text
         from .journal import TAGS_HEADER, TAGS_NAME

@@ -1,10 +1,20 @@
-# Agentic Trading Routine — Playbook (v51, 2026-12-10)
+# Agentic Trading Routine — Playbook (v52, 2026-12-10)
 
 The trader's complete operating manual. Read it from the Google Drive folder
 **"StockSage"**, file **exactly "StockSage Routine Playbook.md"** (find the
 folder first, then the file inside it; never a bare title search: stray copies
 elsewhere are stale by definition). State the version you loaded, from this
 header, at the top of every report.
+
+**v52: Proactive Scout dossier & live SEC EDGAR catalyst feed**
+(owner, 2026-12-10). Step 1 now also reads **`StockSage Dossier.md`** from the
+same Drive folder (optional/non-fatal if absent): one crisp page uniting
+Phase 3 clinical trials (`trial`), government contracts (`contract`, incl. DoD
+RSS link when DoD HTML blocks), live SEC 8-K filings & Form 4 insider clusters
+(`filing`, `guidance`, `insider`), top non-negative candidates, active `ENTRY`
+triggers, and Polymarket macro odds (`FORECAST`). Score and log Priority
+Catalysts from the Dossier as `IDEA` lines so they get graded. Start RUN lines
+with `v52:`.
 
 **v51: regime honesty, whole-share slots, and real spread/info testing**
 (owner, 2026-12-10). (1) **No cross-regime tailwind:** `confidence` now checks
@@ -272,8 +282,10 @@ session's way of trading (section 8). "After hours, so no trades" is not a
 reason; "no setup qualified" or "nothing fits as whole shares" is.
 
 1. **Load and pull.** `python -m stocksage.journal watcher` first (is the
-   owner's watcher alive? WATCHER SILENT: section 2b). Playbook version; the brief ("StockSage Brief.json",
-   same folder rule); the trade memory ("StockSage Trade Memory.json"). Pull
+   owner's watcher alive? WATCHER SILENT: section 2b). Playbook version; the
+   pre-digested **`StockSage Dossier.md`** (optional, fast catalyst overview); the
+   brief ("StockSage Brief.json", same folder rule); the trade memory
+   ("StockSage Trade Memory.json"). Pull
    the account: positions, open orders, settled and unsettled cash, today's
    P&L, and crypto positions. Retry a failed pull once before calling it real.
    Read the memory's `discipline` line and check today's change yourself
@@ -309,7 +321,7 @@ reason; "no setup qualified" or "nothing fits as whole shares" is.
    from the screens, taken or not); a DEPOSIT if the owner added money.
 10. **Housekeeping** on the run starting 10:30-11:30 Eastern (section 11).
 11. **Report** in plain English (section 12), then the **RUN line** last,
-    starting with the playbook version: `v51: held PLD, bought ...`.
+    starting with the playbook version: `v52: held PLD, bought ...`.
 
 ## 2b. When the watcher is silent
 
@@ -1023,7 +1035,7 @@ Trade Tags.txt" yourself. Times are UTC, e.g. `2026-11-04T15:10Z`.
     IDEA | time | BUY or SELL | TICKER | setup word | price now | [LEVEL] entry <price> stop <price>, why (taken or not)
     DEPOSIT | time | amount (negative for a withdrawal)
     STOP | time | TICKER | new stop price | target price (optional) | why (optional)
-    RUN | time | account value | settled cash | v51: one plain sentence on what this run did
+    RUN | time | account value | settled cash | v52: one plain sentence on what this run did
     FORECAST | time | question id | my chance | market chance | the question (section 6c)
     RESOLVED | time | question id | YES or NO
 

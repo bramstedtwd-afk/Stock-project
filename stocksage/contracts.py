@@ -103,7 +103,15 @@ def _post_json(url: str, body: dict) -> dict:
 def _get_text(url: str) -> str:
     import urllib.request
 
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (StockSage personal feed reader)"})
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                          "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": "en-US,en;q=0.9",
+        },
+    )
     with urllib.request.urlopen(req, timeout=25) as resp:
         return resp.read().decode("utf-8", "replace")
 
@@ -175,6 +183,13 @@ def parse_dod_article(html: str, published: str = "") -> list[dict]:
     return rows
 
 
+class _DodBlocked(RuntimeError):
+    def __init__(self, msg: str, latest_url: str = "", latest_date: str = ""):
+        super().__init__(msg)
+        self.latest_url = latest_url
+        self.latest_date = latest_date
+
+
 def fetch_dod(get=None, articles: int = 2) -> list[dict]:
     """The latest daily announcements (RSS first, then the listing page)."""
     get = get or _get_text
@@ -194,7 +209,12 @@ def fetch_dod(get=None, articles: int = 2) -> list[dict]:
                  for u in dict.fromkeys(re.findall(r'href="([^"]*/News/Contracts/Contract/Article/\d+/[^"]*)"', page))]
     rows = []
     for url, when in links[:articles]:
-        rows += parse_dod_article(get(url), when or datetime.now(timezone.utc).date().isoformat())
+        try:
+            html = get(url)
+        except Exception as exc:
+            first_url, first_when = links[0]
+            raise _DodBlocked(f"{type(exc).__name__}: {exc}", first_url, first_when) from exc
+        rows += parse_dod_article(html, when or datetime.now(timezone.utc).date().isoformat())
     return rows
 
 
@@ -321,8 +341,15 @@ def packet(state_path: Path | None = None, now: datetime | None = None, post=Non
     if dod:
         feeds.append(("dod", lambda: fetch_dod(get=get)))
     for name, fetch in feeds:
+        meta: dict = {}
         try:
             rows, error = fetch(), None
+        except _DodBlocked as exc:
+            rows, error = [], str(exc)
+            if exc.latest_url:
+                meta["latest_url"] = exc.latest_url
+            if exc.latest_date:
+                meta["latest_date"] = exc.latest_date
         except Exception as exc:
             rows, error = [], f"{type(exc).__name__}: {exc}"
         fresh = [r for r in rows if r["id"] not in seen]
@@ -331,6 +358,7 @@ def packet(state_path: Path | None = None, now: datetime | None = None, post=Non
             c[today.isoformat()] = max(c.get(today.isoformat(), 0), len(rows))   # stable from run to run
         sources[name] = feed_health(name, len(rows), {k: v for k, v in c.items() if k != today.isoformat()},
                                     today, error)
+        sources[name].update(meta)
         sources[name]["new"] = len(fresh)
         if sources[name]["status"] in ("broken", "blocked", "error"):
             continue                                        # a broken feed never becomes a signal

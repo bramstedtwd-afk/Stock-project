@@ -637,13 +637,16 @@ def cmd_keys(args) -> int:
     print("computer's .env file. Press Enter on an empty line to keep what is already saved.\n")
     asks = [("STOCKSAGE_TIINGO_KEY", "Tiingo API token (tiingo.com > Account > API)"),
             (finnhub.KEY_VAR, "Finnhub API key (finnhub.io > Dashboard)"),
+            ("STOCKSAGE_SEC_CONTACT", "SEC EDGAR contact email (required by sec.gov for live 8-K/Form 4)"),
+            ("STOCKSAGE_GEMINI_KEY", "Gemini API key (optional, for AI news triage in the watcher)"),
             (watcher.URL_VAR, "The trading routine's Fire URL (routine > Edit > API trigger)"),
             (watcher.TOKEN_VAR, "The trading routine's API token (shown once when generated)"),
             ("ALPACA_PAPER_KEY_ID", "Alpaca PAPER key ID (alpaca.markets > Paper Trading > API keys)"),
             ("ALPACA_PAPER_SECRET", "Alpaca PAPER secret key (shown once when generated)")]
     new = {}
     for var, label in asks:
-        val = (input(f"{label}: ") if var == watcher.URL_VAR else getpass.getpass(f"{label}: ")).strip()
+        plain = var in (watcher.URL_VAR, "STOCKSAGE_SEC_CONTACT")
+        val = (input(f"{label}: ") if plain else getpass.getpass(f"{label}: ")).strip()
         if val:
             new[var] = val.strip().strip('"').strip("'")
     if new:
@@ -670,6 +673,10 @@ def cmd_keys(args) -> int:
         print(f"  Alpaca paper: refused ({type(exc).__name__}: {str(exc)[:90]}). Paper keys only; never live ones.")
     url_ok = os.environ.get(watcher.URL_VAR, "").startswith("https://api.anthropic.com/")
     token_ok = bool(os.environ.get(watcher.TOKEN_VAR, "").strip())
+    sec_ok = "@" in os.environ.get("STOCKSAGE_SEC_CONTACT", "")
+    gem_ok = bool((os.environ.get("STOCKSAGE_GEMINI_KEY") or os.environ.get("GEMINI_API_KEY") or "").strip())
+    print(f"  SEC EDGAR contact: {'saved' if sec_ok else 'not set (optional, for live 8-K/Form 4)'}")
+    print(f"  Gemini news triage: {'saved' if gem_ok else 'not set (optional, falls back to keyword filter)'}")
     print(f"  Trader wake-up: {'saved' if url_ok and token_ok else 'not complete'}"
           + ("" if url_ok or not os.environ.get(watcher.URL_VAR) else " (the URL should start https://api.anthropic.com/)"))
     if url_ok and token_ok:
@@ -1125,6 +1132,25 @@ def cmd_insiders(args) -> int:
     res = insiders.run(ev, px, cash, uni, draws=args.draws)
     print("\n".join(insiders.describe(res, top=args.top)))
     _save_lab("insiders", res, earnings.strong(res["rows"]))
+    return 0
+
+
+def cmd_dossier(args) -> int:
+    """Show the latest pre-digested Proactive Scout dossier (or build one from local state)."""
+    from . import scout
+    from .advisor import _load_trade_memory, build_brief
+    from .journal import state_dir
+
+    path = state_dir() / "dossier.md"
+    if path.exists() and not getattr(args, "refresh", False):
+        print(path.read_text(encoding="utf-8"))
+        return 0
+    engine = Engine()
+    brief = build_brief(engine, tickers=engine.db.watchlist())
+    text = scout.build_dossier(brief, _load_trade_memory(), brief.get("filings"))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    print(text)
     return 0
 
 
@@ -2231,6 +2257,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("contracts", help="government contracts to listed companies (and --check: can this computer read the sources?)")
     p.add_argument("--check", action="store_true", help="only test whether each source answers this computer")
     p.set_defaults(func=cmd_contracts)
+
+    p = sub.add_parser("dossier", help="print the pre-digested StockSage Dossier (catalysts, setups, macro)")
+    p.add_argument("--refresh", action="store_true", help="rebuild the dossier fresh before printing")
+    p.set_defaults(func=cmd_dossier)
 
     p = sub.add_parser("congresslab", help="do senators' disclosed stock purchases beat the market?")
     p.add_argument("--source", default=None, help="a folder with the Senate data set (instead of downloading it)")
