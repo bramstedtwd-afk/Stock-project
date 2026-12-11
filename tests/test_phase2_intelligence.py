@@ -131,3 +131,31 @@ def test_paper_strategy_arena_selection_execution_and_grading():
     summary = paper.summarize_arenas(closed)
     assert summary["closed"] == 2 and summary["by_arena"]["brain_ok"]["avg_r"] == 2.0
     assert "PAPER ARENA" in "\n".join(paper.arena_lines(summary))
+
+
+def test_watcher_triage_headline_sends_gemini_key_in_header_not_url(monkeypatch):
+    import io
+    import json as json_mod
+    import urllib.request
+
+    captured = {}
+
+    class FakeResp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def fake_urlopen(req, timeout=8):
+        captured["req"] = req
+        payload = json_mod.dumps({"candidates": [{"content": {"parts": [{"text": "NO"}]}}]}).encode()
+        return FakeResp(payload)
+
+    monkeypatch.setenv("STOCKSAGE_GEMINI_KEY", "test-secret-key")
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    assert watcher.triage_headline("Top 5 stocks to buy right now", "NVDA") is False
+    req = captured["req"]
+    assert req.full_url == watcher.GEMINI_URL
+    assert "key=" not in req.full_url and "test-secret-key" not in req.full_url
+    assert req.get_header("X-goog-api-key") == "test-secret-key"

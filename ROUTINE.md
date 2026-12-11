@@ -344,7 +344,7 @@ not checked in for 20 minutes during the session. Nothing is watching the
 stops between your runs, and no wake-up will come. On that run:
 
 1. **Tell the owner's phone** when the output asks you to (once a day; it
-   prints the exact `gh api ... watchdog.yml/dispatches` command). If it
+   prints `python -m stocksage.journal dispatch watchdog`). If it
    fails, retry once and say so in the RUN line.
 2. **You are the stop for the next hour.** For every fractional position,
    look at how far the price is from its stop against how much the stock
@@ -1118,10 +1118,10 @@ day by the owner's always-on computer (full research) and by a cloud backup.
 **Housekeeping**, on the run that starts 10:30-11:30 Eastern, after trading
 and before the RUN line (GitHub runs these jobs hours late on its own):
 
-    gh api --method POST repos/{owner}/{repo}/actions/workflows/cloud-research.yml/dispatches -f ref=main
-    gh api --method POST repos/{owner}/{repo}/actions/workflows/watchdog.yml/dispatches -f ref=main
+    python -m stocksage.journal dispatch cloud-research
+    python -m stocksage.journal dispatch watchdog
 
-Each prints nothing on success; on failure retry once, then mention it in the
+Each prints a short status line; on failure retry once, then mention it in the
 RUN line. Never run any other GitHub command, and never change, commit or
 push anything in the repository.
 

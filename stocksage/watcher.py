@@ -1018,9 +1018,9 @@ def triage_headline(title: str, ticker: str, poster=None) -> bool:
             body = json.dumps({"contents": [{"parts": [{"text": prompt}]}],
                                "generationConfig": {"maxOutputTokens": 4, "temperature": 0}}).encode()
             req = urllib.request.Request(
-                f"{GEMINI_URL}?key={key}",
+                GEMINI_URL,
                 data=body,
-                headers={"Content-Type": "application/json"},
+                headers={"Content-Type": "application/json", "x-goog-api-key": key},
                 method="POST",
             )
             with urllib.request.urlopen(req, timeout=8) as resp:

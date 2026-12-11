@@ -52,13 +52,13 @@ def test_the_trader_is_told_in_its_run_and_asked_to_tell_the_phone_once_a_day():
     said = []
     assert journal.watcher_notice(said.append, NOON, files.get, files.__setitem__)
     assert said[0].startswith("WATCHER SILENT") and "Thu 11:22 AM ET (38 minutes ago)" in said[0]
-    assert "watchdog.yml/dispatches" in said[1] and files[journal.PULSE_TOLD_NAME] == "2026-11-12"
+    assert "python -m stocksage.journal dispatch watchdog" in said[1] and files[journal.PULSE_TOLD_NAME] == "2026-11-12"
     again = []
     assert journal.watcher_notice(again.append, NOON + timedelta(hours=1), files.get, files.__setitem__)
     assert again[0].startswith("WATCHER SILENT") and again[1] == "The owner's phone was already told today."
     tomorrow = []
     journal.watcher_notice(tomorrow.append, NOON + timedelta(days=1), files.get, files.__setitem__)
-    assert "watchdog.yml/dispatches" in tomorrow[1], "a new day asks again"
+    assert "python -m stocksage.journal dispatch watchdog" in tomorrow[1], "a new day asks again"
 
 
 def test_an_alive_watcher_or_an_unreachable_drive_says_nothing_alarming():
@@ -100,3 +100,49 @@ def test_the_watchdog_tells_the_phone_after_twenty_minutes_when_a_pulse_exists()
     watchdog.check_trader(post=lambda u, d, h: sent.append(h["Title"]), now=NOON, pulse="2026-11-12T16:30Z",
                           tags_text=tags + "\nRUN | 2026-11-12T16:40Z | 100 | 10 | v39: held")
     assert sent in ([], ["StockSage watcher has gone quiet"])     # no topic in tests: nothing is posted
+
+
+def test_repo_slug_parses_env_and_remote_formats():
+    class Proc:
+        def __init__(self, rc, out="", err=""):
+            self.returncode, self.stdout, self.stderr = rc, out, err
+
+    assert journal.repo_slug(env={"GH_REPO": "acme/Stock-project"}, run=lambda *a, **k: Proc(1)) == "acme/Stock-project"
+    assert journal.repo_slug(env={"GITHUB_REPOSITORY": "acme/Stock-project.git"}) == "acme/Stock-project"
+    for remote in (
+        "https://github.com/acme/Stock-project.git\n",
+        "git@github.com:acme/Stock-project.git\n",
+        "ssh://git@github.com/acme/Stock-project.git\n",
+        "http://x@127.0.0.1:1234/git/acme/Stock-project\n",
+    ):
+        assert journal.repo_slug(env={}, run=lambda *a, r=remote, **k: Proc(0, r)) == "acme/Stock-project"
+    assert journal.repo_slug(env={}, run=lambda *a, **k: Proc(1, "")) is None
+
+
+def test_journal_dispatch_command_runs_gh_api_and_validates(monkeypatch):
+    class Proc:
+        def __init__(self, rc=0, out="", err=""):
+            self.returncode, self.stdout, self.stderr = rc, out, err
+
+    calls, lines = [], []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        if cmd[:2] == ["git", "remote"]:
+            return Proc(0, "http://x@127.0.0.1:1234/git/acme/Stock-project\n")
+        return Proc(0, "")
+
+    assert journal.dispatch_workflow("watchdog", out=lines.append, run=fake_run, env={}) == 0
+    assert calls[-1] == [
+        "gh", "api", "--method", "POST",
+        "repos/acme/Stock-project/actions/workflows/watchdog.yml/dispatches",
+        "-f", "ref=main",
+    ]
+    assert "Dispatched watchdog.yml on acme/Stock-project" in lines[-1]
+    assert journal.dispatch_workflow("../bad", out=lines.append, run=fake_run, env={}) == 2
+    assert journal.dispatch_workflow("watchdog", out=lines.append, run=lambda *a, **k: Proc(1, "", "boom"), env={}) == 1
+
+    monkeypatch.setattr("subprocess.run", fake_run)
+    assert journal.main(["dispatch", "cloud-research"]) == 0
+    assert calls[-1][4] == "repos/acme/Stock-project/actions/workflows/cloud-research.yml/dispatches"
+    assert journal.main(["dispatch"]) == 2

@@ -1833,6 +1833,93 @@ def _drive_put(name: str, text: str) -> None:
     publish_text(name, text)
 
 
+_SLUG_PART = re.compile(r"^[A-Za-z0-9_.-]+$")
+_WORKFLOW_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+
+
+def _slug_from_parts(parts: list[str]) -> str | None:
+    if len(parts) < 2:
+        return None
+    owner, repo = parts[-2], parts[-1]
+    if repo.endswith(".git"):
+        repo = repo[:-4]
+    if not (_SLUG_PART.fullmatch(owner) and _SLUG_PART.fullmatch(repo)):
+        return None
+    return f"{owner}/{repo}"
+
+
+def _parse_remote_slug(raw: str) -> str | None:
+    text = (raw or "").strip().rstrip("/")
+    if not text:
+        return None
+    if "://" in text:
+        from urllib.parse import urlparse
+
+        path = urlparse(text).path
+    elif ":" in text:
+        path = text.split(":", 1)[1]
+    else:
+        path = text
+    parts = [p for p in path.split("/") if p]
+    return _slug_from_parts(parts)
+
+
+def repo_slug(env=None, run=None) -> str | None:
+    """Resolve `OWNER/REPO` from `GH_REPO` / `GITHUB_REPOSITORY` or `git remote get-url origin`.
+
+    Handles github.com HTTPS/SSH remotes as well as local git-proxy URLs
+    (e.g. `http://x@127.0.0.1:1234/git/OWNER/REPO`) without storing the owner in tracked files.
+    """
+    import os
+    import subprocess
+
+    env_map = os.environ if env is None else env
+    for key in ("GH_REPO", "GITHUB_REPOSITORY"):
+        val = (env_map.get(key) or "").strip().strip("/")
+        if val:
+            parts = [p for p in val.split("/") if p]
+            if len(parts) == 2:
+                return _slug_from_parts(parts)
+            return None
+    runner = run or subprocess.run
+    try:
+        res = runner(["git", "remote", "get-url", "origin"], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if getattr(res, "returncode", 1) != 0:
+        return None
+    return _parse_remote_slug(getattr(res, "stdout", "") or "")
+
+
+def dispatch_workflow(workflow: str, out=print, run=None, env=None) -> int:
+    """Trigger a `.github/workflows/<workflow>.yml` dispatch on `main` via `gh api`."""
+    import subprocess
+
+    wf = (workflow or "").strip()
+    if wf.endswith(".yml"):
+        wf = wf[:-4]
+    if not _WORKFLOW_NAME.fullmatch(wf):
+        out(f"Refused workflow name: {workflow!r}")
+        return 2
+    slug = repo_slug(env=env, run=run)
+    if not slug:
+        out("Dispatch failed: could not resolve GitHub owner/repo from GH_REPO, GITHUB_REPOSITORY, or origin remote.")
+        return 1
+    runner = run or subprocess.run
+    cmd = ["gh", "api", "--method", "POST", f"repos/{slug}/actions/workflows/{wf}.yml/dispatches", "-f", "ref=main"]
+    try:
+        res = runner(cmd, capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError) as exc:
+        out(f"Dispatch failed for {wf}.yml on {slug}: {type(exc).__name__}: {exc}")
+        return 1
+    if getattr(res, "returncode", 1) != 0:
+        detail = ((getattr(res, "stderr", "") or "") or (getattr(res, "stdout", "") or "")).strip()
+        out(f"Dispatch failed for {wf}.yml on {slug}: {detail or f'exit {res.returncode}'}")
+        return 1
+    out(f"Dispatched {wf}.yml on {slug} (ref=main).")
+    return 0
+
+
 def watcher_notice(out=print, now: datetime | None = None, read=None, write=None) -> bool:
     """Tell the trader, in its own run, that the owner's watcher has gone silent: until it
     is back the hourly run is the only stop. The first notice of a day also asks the trader
@@ -1862,8 +1949,7 @@ def watcher_notice(out=print, now: datetime | None = None, read=None, write=None
     if told:
         out("The owner's phone was already told today.")
         return True
-    out("TELL THE OWNER'S PHONE now (once a day): gh api --method POST "
-        "repos/{owner}/{repo}/actions/workflows/watchdog.yml/dispatches -f ref=main")
+    out("TELL THE OWNER'S PHONE now (once a day): python -m stocksage.journal dispatch watchdog")
     try:
         write(PULSE_TOLD_NAME, today)
     except Exception:
@@ -2199,6 +2285,11 @@ def main(argv: list[str] | None = None) -> int:
         if not watcher_notice():
             print("Watcher: checking in (or not judged outside 9:50 AM-4:00 PM ET on weekdays).")
         return 0
+    if argv[:1] == ["dispatch"]:
+        if len(argv) != 2:
+            print("usage: python -m stocksage.journal dispatch <workflow>")
+            return 2
+        return dispatch_workflow(argv[1])
     if len(argv) < 2 or argv[0] != "note":
         print("usage: python -m stocksage.journal note 'RUN | 2026-10-29T15:35Z | 104.22 | 11.56 | what happened'"
               " ['IDEA | ...' 'STOP | ...']   (each line in its own single quotes)")
