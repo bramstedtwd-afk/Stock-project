@@ -157,3 +157,32 @@ def test_publish_via_api_uploads_dossier_when_present(tmp_path, monkeypatch):
     res = drive_api.publish_via_api('{"ok": true}', "# Playbook (v52)", snap, dossier_text="# Dossier")
     assert drive_api.DOSSIER_NAME in res["files"]
     assert any(name == drive_api.DOSSIER_NAME for name, _ in uploaded)
+
+
+def test_scout_build_dossier_handles_live_brief_string_sectors_and_top_odds():
+    brief = {
+        "as_of": "2026-12-10T21:00:00+00:00",
+        "market": {
+            "regime": {"label": "bullish", "why": "above 200d"},
+            "leaders_5d": ["XLC", "XLRE", "XLV"],
+            "laggards_5d": ["XLY", "XLI"],
+        },
+        "live": {
+            "calendar": [{"et": "Thu 08:30 AM ET", "title": "Core CPI m/m", "impact": "High", "forecast": "0.2%"}],
+            "press_releases": [{"ticker": "GAMG", "title": "Distributed-Energy Portfolio"}],
+            "your_tickers_reporting": ["MSFT"],
+            "odds": [
+                {
+                    "question": "Fed Decision in January?",
+                    "ends": "2027-01-28",
+                    "top": [{"outcome": "25 bps increase", "chance": 0.665}, {"outcome": "No change", "chance": 0.315}],
+                },
+                {"question": "Unknown odds without prob"},
+            ],
+        },
+    }
+    md = scout.build_dossier(brief, {})
+    assert "leading XLC, XLRE, XLV | lagging XLY, XLI" in md
+    assert "Core CPI m/m (Thu 08:30 AM ET, fcst 0.2%)" in md
+    assert "25 bps increase 66%, No change 32%, ends 2027-01-28" in md or "25 bps increase 67%" in md
+    assert "None%" not in md

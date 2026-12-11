@@ -29,6 +29,14 @@ def _fmt_num(val, digits: int = 2) -> str:
         return "?"
 
 
+def _fmt_sector_entry(row) -> str:
+    if isinstance(row, dict):
+        name = row.get("sector") or row.get("ticker") or "?"
+        chg = row.get("change_5d")
+        return f"{name} ({_fmt_pct(chg)})" if chg is not None else str(name)
+    return str(row)
+
+
 def _market_section(brief: dict) -> list[str]:
     mkt = brief.get("market") or {}
     reg = mkt.get("regime") or {}
@@ -47,14 +55,17 @@ def _market_section(brief: dict) -> list[str]:
     leaders = mkt.get("leaders_5d") or []
     laggards = mkt.get("laggards_5d") or []
     if leaders or laggards:
-        lead_s = ", ".join(f"{r.get('sector') or r.get('ticker')} ({_fmt_pct(r.get('change_5d'))})" for r in leaders[:3])
-        lag_s = ", ".join(f"{r.get('sector') or r.get('ticker')} ({_fmt_pct(r.get('change_5d'))})" for r in laggards[:3])
+        lead_s = ", ".join(_fmt_sector_entry(r) for r in leaders[:3])
+        lag_s = ", ".join(_fmt_sector_entry(r) for r in laggards[:3])
         lines.append(f"- **5-day sectors:** leading {lead_s or 'n/a'} | lagging {lag_s or 'n/a'}")
     live = brief.get("live") or {}
-    cal = [e for e in (live.get("calendar") or []) if str(e.get("impact") or "").lower() == "high"]
+    cal = [
+        e for e in (live.get("calendar") or [])
+        if isinstance(e, dict) and str(e.get("impact") or "").lower() == "high"
+    ]
     if cal:
         top_cal = "; ".join(
-            f"{e.get('title')} ({e.get('when') or e.get('date') or ''}, fcst {e.get('forecast') or 'n/a'})"
+            f"{e.get('title')} ({e.get('when') or e.get('et') or e.get('date') or ''}, fcst {e.get('forecast') or 'n/a'})"
             for e in cal[:4]
         )
         lines.append(f"- **High-impact releases:** {top_cal}")
@@ -216,6 +227,29 @@ def _candidates_and_wisdom_section(brief: dict, memory: dict) -> list[str]:
     return lines + [""]
 
 
+def _format_odds_prob(row: dict) -> str:
+    top = row.get("top")
+    if isinstance(top, list) and top:
+        parts = []
+        for opt in top[:2]:
+            if not isinstance(opt, dict):
+                continue
+            out = opt.get("outcome") or opt.get("name") or "?"
+            ch = opt.get("chance")
+            if ch is None:
+                parts.append(str(out))
+            else:
+                val = float(ch)
+                parts.append(f"{out} {val:.0%}" if val <= 1 else f"{out} {val:.0f}%")
+        if parts:
+            return ", ".join(parts)
+    prob = row.get("yes") if row.get("yes") is not None else row.get("prob")
+    if prob is None:
+        return "?"
+    val = float(prob)
+    return f"market {val:.0%}" if val <= 1 else f"market {val:.0f}%"
+
+
 def _forecasts_section(brief: dict) -> list[str]:
     live = brief.get("live") or {}
     odds = live.get("odds") or []
@@ -227,10 +261,9 @@ def _forecasts_section(brief: dict) -> list[str]:
         if isinstance(row, dict):
             q = row.get("question") or row.get("title") or "?"
             slug = row.get("slug") or ""
-            prob = row.get("yes") if row.get("yes") is not None else row.get("prob")
-            prob_s = f"{float(prob):.0%}" if prob is not None and float(prob) <= 1 else f"{prob}%"
+            ends = f", ends {row['ends']}" if row.get("ends") else ""
             pid = f"pm:{slug}" if slug else "macro"
-            lines.append(f"- `{pid}` (market {prob_s}): {str(q)[:110]}")
+            lines.append(f"- `{pid}` ({_format_odds_prob(row)}{ends}): {str(q)[:110]}")
     return lines + [""]
 
 
