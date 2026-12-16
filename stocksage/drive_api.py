@@ -451,16 +451,22 @@ def publish_via_api(brief_json: str, playbook_text: str, snapshot_path: Path,
     if snapshot_path.exists():
         from googleapiclient.http import MediaFileUpload
 
-        media = MediaFileUpload(str(snapshot_path), mimetype="application/x-sqlite3")
         existing = find_file(service, "brain-snapshot.db", parent_id=folder_id)
         if existing:
-            service.files().update(fileId=existing, media_body=media).execute()
+            _retry(lambda: service.files().update(
+                fileId=existing,
+                media_body=MediaFileUpload(str(snapshot_path), mimetype="application/x-sqlite3"),
+            ).execute())
             written["brain-snapshot.db"] = existing
         else:
             meta = {"name": "brain-snapshot.db", "parents": [folder_id]}
-            created = (
-                service.files()
-                .create(body=meta, media_body=media, fields="id")
+            created = _retry(
+                lambda: service.files()
+                .create(
+                    body=meta,
+                    media_body=MediaFileUpload(str(snapshot_path), mimetype="application/x-sqlite3"),
+                    fields="id",
+                )
                 .execute()
             )
             written["brain-snapshot.db"] = created["id"]
