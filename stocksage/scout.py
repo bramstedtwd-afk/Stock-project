@@ -224,6 +224,39 @@ def _candidates_and_wisdom_section(brief: dict, memory: dict) -> list[str]:
             )
     else:
         lines.append("- No clean BUY candidates passed both earnings-blackout and non-negative look-alike checks.")
+
+    sc = ((brief.get("screens") or {}).get("screens") or {})
+    sc_parts = []
+    for key, label in (("pullbacks", "Pullbacks"), ("oversold", "Oversold"), ("movers", "Movers"), ("leaders", "Leaders")):
+        rows = sc.get(key) or []
+        if rows:
+            sc_parts.append(f"{label}: " + ", ".join(f"{r['ticker']} (RSI {r.get('rsi14', '?')})" for r in rows[:4]))
+    if sc_parts:
+        lines.append("- **Local 4-screen hits:** " + " | ".join(sc_parts))
+
+    from . import vol as vol_mod
+
+    regime = str(((brief.get("market") or {}).get("regime") or {}).get("label") or memory.get("regime_now") or "mixed")
+    spreads: list[str] = []
+    seen_sp: set[str] = set()
+    for grp in ("focus", "candidates"):
+        for item in brief.get(grp) or []:
+            t = str(item.get("ticker") or "").upper()
+            if not t or t in seen_sp or item.get("earnings_blackout"):
+                continue
+            px = item.get("price")
+            if not px:
+                continue
+            seen_sp.add(t)
+            sp = vol_mod.spread_plan(t, float(px), regime, vol_map.get(t))
+            if sp:
+                spreads.append(sp["summary"])
+            if len(spreads) >= 3:
+                break
+        if len(spreads) >= 3:
+            break
+    if spreads:
+        lines.append("- **Defined-risk vertical spread ideas (§9a):** " + "; ".join(spreads))
     return lines + [""]
 
 

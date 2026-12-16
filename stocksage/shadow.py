@@ -132,7 +132,7 @@ def build_shadow_report(
     poster=None,
 ) -> dict:
     """Assemble holdings stop-watch, Playbook-v53 scored candidates, and catalysts."""
-    from . import confidence, watcher
+    from . import confidence, vol, watcher
 
     memory = memory or {}
     brief = brief or {}
@@ -157,6 +157,8 @@ def build_shadow_report(
         pct_target = round((target - price) / price, 4) if (price and target) else None
         vs_spy = round(day_chg - spy_chg, 4) if (day_chg is not None and spy_chg is not None) else None
         status = _holding_status(price, entry, stop, target)
+        shares_val = _num(h.get("shares")) or (round(_num(h.get("dollars")) / entry, 4) if (_num(h.get("dollars")) and entry) else 0.0)
+        shares_mode = "whole" if shares_val >= 1.0 else "fractional"
         held_rows.append({
             "ticker": t,
             "price": price,
@@ -168,6 +170,7 @@ def build_shadow_report(
             "day_change": day_chg,
             "vs_spy": vs_spy,
             "status": status,
+            "shares_mode": shares_mode,
             "play": h.get("play"),
             "setup": h.get("setup"),
         })
@@ -214,14 +217,40 @@ def build_shadow_report(
 
     regime = (((brief.get("market") or {}).get("regime") or {}).get("label")
               or memory.get("regime_now") or "unknown")
+    if str(regime).lower() == "down":
+        cash_park = "Regime is DOWN: do NOT park idle cash in SPY — use SGOV (3+ days, >= $50) or hold settled cash."
+    else:
+        cash_park = f"Regime is {regime}: idle cash may park in SPY (up to 2/3 settled) or wait for HIGH/MEDIUM setups."
+
+    vol_map = brief.get("vol") or {}
+    spread_ideas = []
+    for cand in cands[:3]:
+        sp = vol.spread_plan(cand["ticker"], cand.get("price") or 0, str(regime), vol_map.get(cand["ticker"]))
+        if sp:
+            spread_ideas.append(sp)
+    if not spread_ideas and spy_price:
+        sp = vol.spread_plan("SPY", spy_price, str(regime), vol_map.get("SPY"))
+        if sp:
+            spread_ideas.append(sp)
+
+    raw_screens = (brief.get("screens") or {}).get("screens") or {}
+    screens_summary = {
+        k: [f"{r['ticker']} (RSI {r.get('rsi14', '?')})" for r in (rows or [])[:4]]
+        for k, rows in raw_screens.items()
+        if rows
+    }
+
     report = {
         "as_of": now.isoformat(timespec="minutes"),
         "regime": regime,
+        "cash_park_guidance": cash_park,
         "spy": {"price": spy_price, "day_change": spy_chg},
         "trader_offline": is_offline,
         "offline_why": offline_why,
         "holdings": held_rows,
         "candidates": cands[:6],
+        "screens": screens_summary,
+        "spread_ideas": spread_ideas[:3],
         "calendar": cal[:4],
         "catalysts": _extract_catalysts(dossier),
         "ai_note": "",
@@ -247,6 +276,7 @@ def render_shadow_brief(report: dict) -> str:
         f"SHADOW CO-TRADER BRIEF — {et_s} ({ct_s})",
         "=" * 64,
         f"Regime: {report.get('regime', 'unknown')}  |  SPY: {spy_p}{spy_c}  |  Cloud trader: {trader_s}",
+        f"Cash park (v54): {report.get('cash_park_guidance', '')}",
         "",
         "ACTION NOW / STOP WATCH",
     ]
@@ -260,11 +290,12 @@ def render_shadow_brief(report: dict) -> str:
         s_dist = f" ({h['pct_from_stop']:+.1%} buffer)" if h.get("pct_from_stop") is not None else ""
         t_dist = f" ({h['pct_from_target']:+.1%} to target)" if h.get("pct_from_target") is not None else ""
         vs = f", vs SPY {h['vs_spy']:+.1%}" if h.get("vs_spy") is not None else ""
+        mode_tag = "WHOLE — resting stop eligible" if h.get("shares_mode") == "whole" else "FRACTIONAL — watcher stop only"
         lines.append(
-            f"  [{h['status']}] {h['ticker']}: now {p} | stop {stop}{s_dist} | target {target}{t_dist}{vs}"
+            f"  [{h['status']}] {h['ticker']}: now {p} | stop {stop}{s_dist} | target {target}{t_dist}{vs} [{mode_tag}]"
         )
 
-    lines += ["", "TOP CANDIDATES (PLAYBOOK v53 CONFIDENCE)"]
+    lines += ["", "TOP CANDIDATES (PLAYBOOK v54 CONFIDENCE)"]
     cands = report.get("candidates") or []
     if not cands:
         lines.append("  No clean BUY candidates passed blackout & confidence checks.")
@@ -275,6 +306,18 @@ def render_shadow_brief(report: dict) -> str:
         lines.append(
             f"  {c['ticker']} [{c['level']} {c['score']:+d}] @ {p} (stop {st}, target {tg}) — {c['reason'][:95]}"
         )
+
+    screens_map = report.get("screens") or {}
+    if screens_map:
+        lines += ["", "LOCAL 4-SCREEN HITS"]
+        for k, hits in screens_map.items():
+            lines.append(f"  {k}: {', '.join(hits)}")
+
+    spreads = report.get("spread_ideas") or []
+    if spreads:
+        lines += ["", "DEFINED-RISK SPREAD IDEAS (PLAYBOOK §9a)"]
+        for sp in spreads:
+            lines.append(f"  {sp['summary']}")
 
     lines += ["", "MACRO & CATALYSTS"]
     cal = report.get("calendar") or []

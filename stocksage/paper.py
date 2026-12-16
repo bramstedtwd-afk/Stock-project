@@ -341,6 +341,40 @@ def arena_candidates(brief: dict | None, memory: dict | None = None) -> list[dic
         if lv:
             px, stop, target = lv
             out.append({"arena": "catalyst", "ticker": t, "setup": setup, "price": px, "stop": stop, "target": target})
+
+    # 4. screen_bounce: local 4-screen oversold & pullback hits with valid levels
+    sc = (brief.get("screens") or {}).get("screens") or {}
+    ranges = brief.get("ranges") or {}
+    seen_sc: set[str] = set()
+    for grp_name, setup_lbl in (("oversold", "bounce"), ("pullbacks", "pullback")):
+        for row in (sc.get(grp_name) or [])[:4]:
+            t = str(row.get("ticker") or "").upper()
+            if not t or t in seen_sc or t in bad_8k:
+                continue
+            seen_sc.add(t)
+            item = by_ticker.get(t)
+            if item and item.get("earnings_blackout"):
+                continue
+            lv = _valid_bracket_levels(item) if item else None
+            if lv is None:
+                try:
+                    px = float(row.get("price") or 0)
+                    atr_pct = float(ranges.get(t) or 0.025)
+                    if px > 0 and atr_pct > 0:
+                        risk = px * max(0.015, min(0.12, 3.0 * atr_pct))
+                        lv = (px, round(px - risk, 2), round(px + 2.0 * risk, 2))
+                except (TypeError, ValueError):
+                    lv = None
+            if lv:
+                px, stop, target = lv
+                out.append({
+                    "arena": "screen_bounce",
+                    "ticker": t,
+                    "setup": setup_lbl,
+                    "price": px,
+                    "stop": stop,
+                    "target": target,
+                })
     return out
 
 

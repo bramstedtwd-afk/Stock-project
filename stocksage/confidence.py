@@ -332,9 +332,14 @@ def score(*, side: str = "buy", setup: str = "", asset: str = "stocks", play: st
           now: datetime | None = None, jump: float | None = None) -> dict:
     """Points from each kind of evidence, the level, and the reasons in plain words."""
     if setup == "index":
-        return {"level": "PARK", "score": 0, "size": SIZE_GUIDE["PARK"],
-                "reasons": ["PARKING idle cash in SPY (or SGOV in a down tape) is not a trade: it is not scored, "
-                            "look-alikes do not apply, and it needs no IDEA line (playbook section 4)"]}
+        reasons = ["PARKING idle cash in SPY (or SGOV in a down tape) is not a trade: it is not scored, "
+                   "look-alikes do not apply, and it needs no IDEA line (playbook section 4)"]
+        size = SIZE_GUIDE["PARK"]
+        if (regime or "").lower() == "down" and ticker.upper() == "SPY":
+            reasons.append("DOWN REGIME (v54): SPY is below its 200-day average — do NOT park in SPY; "
+                           "use SGOV (3+ days, $50+) or hold settled cash.")
+            size = "do NOT park in SPY while regime is down: use SGOV (3+ days, $50+) or hold settled cash"
+        return {"level": "PARK", "score": 0, "size": size, "reasons": reasons}
     parts: list[tuple[int, str]] = []
     if asset == "stocks":
         parts.append(_lookalike_points(lookalike))

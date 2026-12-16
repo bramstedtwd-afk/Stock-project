@@ -432,14 +432,36 @@ def build_brief(
     except Exception as exc:
         log.warning("crypto context skipped: %s", exc)
 
+    screens_packet = None
+    try:                 # local mirror of Playbook 6a four market screens over scanned histories
+        from . import screens as screens_mod
+
+        screen_frames = {}
+        for t in by_ticker:
+            try:
+                df = engine.market.history(t)
+                if df is not None and len(df):
+                    screen_frames[t] = df
+            except Exception:
+                pass
+        screens_packet = screens_mod.run_screens(screen_frames)
+        screen_hits = screens_mod.hit_tickers(screens_packet)
+    except Exception as exc:
+        log.warning("local screens skipped: %s", exc)
+        screen_hits = []
+
     filings_packet = None
-    try:                 # live SEC 8-Ks and Form 4 insider clusters for held and candidate stocks
+    try:                 # live SEC 8-Ks and Form 4 insider clusters for held, candidate, and screen-hit stocks
         from . import filings
         from .journal import state_dir
 
-        sec_tickers = list(dict.fromkeys(
-            [*(holdings or []), *(f["ticker"] for f in focus), *(s.ticker for s in candidates[:top])]
-        ))
+        sec_tickers = list(dict.fromkeys([
+            *(holdings or []),
+            *(f["ticker"] for f in focus),
+            *(s.ticker for s in candidates[:top]),
+            *screen_hits,
+            *list(by_ticker.keys()),
+        ]))[:filings.MAX_TICKERS]
         filings_packet = filings.packet(sec_tickers, state_dir())
     except Exception as exc:
         log.warning("SEC filings skipped: %s", exc)
@@ -485,6 +507,7 @@ def build_brief(
         "contracts": contracts_packet,
         "trials": trials_packet,
         "filings": filings_packet,
+        "screens": screens_packet,
         "vol": vol_map,
         "correlations": corr_map,
         "evidence": evidence,

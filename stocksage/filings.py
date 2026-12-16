@@ -38,7 +38,7 @@ ARCHIVE_URL = "https://www.sec.gov/Archives/edgar/data/{cik_int}/{acc_nodash}/{d
 
 CIK_CACHE_DAYS = 7
 SUB_CACHE_HOURS = 2
-MAX_TICKERS = 25
+MAX_TICKERS = 50
 LOOKBACK_8K_DAYS = 7          # ~5 business days
 LOOKBACK_FORM4_DAYS = 30
 MIN_CLUSTER_INSIDERS = 2

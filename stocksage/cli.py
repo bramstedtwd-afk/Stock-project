@@ -669,7 +669,9 @@ def cmd_keys(args) -> int:
             (watcher.URL_VAR, "The trading routine's Fire URL (routine > Edit > API trigger)"),
             (watcher.TOKEN_VAR, "The trading routine's API token (shown once when generated)"),
             ("ALPACA_PAPER_KEY_ID", "Alpaca PAPER key ID (alpaca.markets > Paper Trading > API keys)"),
-            ("ALPACA_PAPER_SECRET", "Alpaca PAPER secret key (shown once when generated)")]
+            ("ALPACA_PAPER_SECRET", "Alpaca PAPER secret key (shown once when generated)"),
+            ("ALPACA_LIVE_KEY_ID", "Alpaca LIVE key ID (optional, only if using live Alpaca executor)"),
+            ("ALPACA_LIVE_SECRET", "Alpaca LIVE secret key (optional, Enter skips)")]
     new = {}
     for var, label in asks:
         plain = var in (watcher.URL_VAR, "STOCKSAGE_SEC_CONTACT")
@@ -698,6 +700,7 @@ def cmd_keys(args) -> int:
             print(f"  Alpaca paper: works, a PAPER account (equity {float(acct.get('equity') or 0):,.0f})")
     except Exception as exc:
         print(f"  Alpaca paper: refused ({type(exc).__name__}: {str(exc)[:90]}). Paper keys only; never live ones.")
+    print(f"  Alpaca live keys: {'saved' if os.environ.get('ALPACA_LIVE_KEY_ID', '').strip() and os.environ.get('ALPACA_LIVE_SECRET', '').strip() else 'not set (optional, dry-run/Robinhood still works)'}")
     url_ok = os.environ.get(watcher.URL_VAR, "").startswith("https://api.anthropic.com/")
     token_ok = bool(os.environ.get(watcher.TOKEN_VAR, "").strip())
     sec_ok = "@" in os.environ.get("STOCKSAGE_SEC_CONTACT", "")
@@ -1179,6 +1182,131 @@ def cmd_dossier(args) -> int:
     path.write_text(text, encoding="utf-8")
     print(text)
     return 0
+
+
+def cmd_screens(args) -> int:
+    """Run or print the local mirror of all four Playbook §6a market screens."""
+    import json as _json
+
+    from . import screens
+    from .journal import state_dir
+
+    sdir = state_dir()
+    bpath = sdir / "watcher_brief.json"
+    packet = None
+    if bpath.exists() and not getattr(args, "refresh", False):
+        try:
+            brief = _json.loads(bpath.read_text(encoding="utf-8"))
+            packet = brief.get("screens")
+        except (OSError, ValueError):
+            packet = None
+    if not packet or getattr(args, "refresh", False):
+        engine = Engine()
+        from . import universe
+
+        frames = {}
+        for t in engine.db.watchlist() + universe.all_tickers():
+            try:
+                df = engine.market.history(t)
+                if df is not None and len(df):
+                    frames[t] = df
+            except Exception:
+                pass
+        packet = screens.run_screens(frames)
+    print(_json.dumps(packet, indent=2) if getattr(args, "json", False) else screens.render_screens(packet))
+    return 0
+
+
+def _load_json_quiet(path: Path) -> dict:
+    import json as _json
+
+    try:
+        return _json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def cmd_trade(args) -> int:
+    """Double-locked opt-in live execution engine (dry-run by default)."""
+    from . import executor, shadow, watcher
+    from .journal import state_dir
+
+    sdir = state_dir()
+    action = getattr(args, "trade_action", "status") or "status"
+    if action == "kill":
+        return executor.kill_switch_cmd(getattr(args, "kill_action", "status") or "status")
+
+    mem = _load_json_quiet(sdir / "watcher_memory.json") or _load_json_quiet(sdir / "trade_memory.json")
+    brief = _load_json_quiet(sdir / "watcher_brief.json")
+    wstate = _load_json_quiet(sdir / "watcher_state.json")
+    st = executor._load_state(sdir)
+
+    if action == "status":
+        ks_on, ks_why = executor.kill_switch_active(state_path=sdir)
+        alpaca_ok = executor.AlpacaLiveBroker().configured()
+        acct = (os.environ.get("STOCKSAGE_AGENTIC_ACCOUNT") or "").strip()
+        print("StockSage Execution Engine")
+        print(f"  live execution flag ({executor.LIVE_FLAG_VAR}): {'ON' if executor.live_enabled() else 'OFF (dry-run only)'}")
+        print(f"  kill switch: {'ON (' + ks_why + ')' if ks_on else 'off'}")
+        print(f"  Robinhood agentic lock: {executor._mask_acct(acct) if acct else 'UNSET'}")
+        print(f"  Alpaca Live keys: {'set' if alpaca_ok else 'not set'}")
+        print(f"  caps: max ${executor._float_env('STOCKSAGE_MAX_ORDER_DOLLARS', executor.DEFAULT_MAX_ORDER_DOLLARS):.0f}/order, "
+              f"{executor._float_env('STOCKSAGE_MAX_POS_PCT', executor.DEFAULT_MAX_POS_PCT):.0%} pos cap, "
+              f"{executor._int_env('STOCKSAGE_DAILY_ORDER_CAP', executor.DEFAULT_DAILY_ORDER_CAP)} buys/day")
+        print(f"  orders today: {st.get('orders_today', 0)} (last day: {st.get('orders_day') or 'never'})")
+        return 0
+
+    broker = getattr(args, "broker", "robinhood") or "robinhood"
+    live = bool(getattr(args, "live", False))
+
+    if action == "auto":
+        rep = shadow.build_shadow_report(mem, brief, state=wstate, quote=watcher.yahoo_quote)
+        orders = executor.plan_auto_orders(rep, mem, brief)
+        if not orders:
+            print("No auto orders planned (all holdings clear of stops/targets and no HIGH/MEDIUM buys).")
+            return 0
+        for o in orders:
+            try:
+                res = executor.execute_order(o, broker=broker, live=live, memory=mem, live_price=o.get("expected_price"))
+                print(f"[{res['mode'].upper()}] {o['side'].upper()} {o['ticker']} — {o.get('reason', '')}")
+            except executor.ExecutionBlocked as exc:
+                print(f"[BLOCKED] {o['side'].upper()} {o['ticker']}: {exc}")
+                return 2
+        return 0
+
+    ticker = str(args.ticker).upper()
+    q = watcher.yahoo_quote(ticker) or {}
+    live_px = q.get("price") or (wstate.get("last_price") or {}).get(ticker)
+    if action == "buy":
+        order = {
+            "side": "buy",
+            "ticker": ticker,
+            "dollars": float(args.dollars),
+            "stop": float(args.stop) if args.stop is not None else None,
+            "target": float(args.target) if args.target is not None else None,
+            "setup": args.setup,
+            "expected_price": live_px,
+        }
+    else:
+        qty = None
+        if getattr(args, "all", False):
+            lots = [o for o in (mem.get("open") or []) if str(o.get("ticker") or "").upper() == ticker]
+            qty = round(sum(float(l.get("dollars_in") or 0) / float(l.get("entry") or 1) for l in lots if l.get("entry")), 6) or None
+        order = {
+            "side": "sell",
+            "ticker": ticker,
+            "dollars": float(args.dollars) if getattr(args, "dollars", None) is not None else None,
+            "qty": qty,
+            "close_all": bool(getattr(args, "all", False)),
+            "expected_price": live_px,
+        }
+    try:
+        res = executor.execute_order(order, broker=broker, live=live, memory=mem, live_price=live_px)
+        print(f"[{res['mode'].upper()}] {order['side'].upper()} {ticker} ({broker}): {res['status']}")
+        return 0
+    except executor.ExecutionBlocked as exc:
+        print(f"BLOCKED: {exc}")
+        return 2
 
 
 def cmd_shadow(args) -> int:
@@ -2345,6 +2473,39 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-ai", action="store_true", help="skip optional Gemini Flash synthesis")
     p.add_argument("--json", action="store_true", help="print machine-readable JSON")
     p.set_defaults(func=cmd_shadow)
+
+    p = sub.add_parser("screens", help="run the local mirror of all four Playbook §6a market screens")
+    p.add_argument("--refresh", action="store_true", help="rescan universe histories instead of reading brief")
+    p.add_argument("--json", action="store_true", help="print machine-readable JSON")
+    p.set_defaults(func=cmd_screens)
+
+    p = sub.add_parser("trade", help="double-locked opt-in execution engine (dry-run by default)")
+    tr_sub = p.add_subparsers(dest="trade_action", required=True)
+    ts = tr_sub.add_parser("status", help="show live lock, kill switch, and risk caps")
+    ts.set_defaults(func=cmd_trade)
+    ta = tr_sub.add_parser("auto", help="plan/validate exits and HIGH/MEDIUM entries from shadow brief")
+    ta.add_argument("--broker", choices=["robinhood", "alpaca"], default="robinhood")
+    ta.add_argument("--live", action="store_true", help="submit live orders (requires STOCKSAGE_LIVE_EXECUTION=on)")
+    ta.set_defaults(func=cmd_trade)
+    tb = tr_sub.add_parser("buy", help="validate or submit a buy order")
+    tb.add_argument("ticker")
+    tb.add_argument("--dollars", type=float, required=True)
+    tb.add_argument("--stop", type=float, default=None)
+    tb.add_argument("--target", type=float, default=None)
+    tb.add_argument("--setup", default="brain")
+    tb.add_argument("--broker", choices=["robinhood", "alpaca"], default="robinhood")
+    tb.add_argument("--live", action="store_true")
+    tb.set_defaults(func=cmd_trade)
+    tsel = tr_sub.add_parser("sell", help="validate or submit a sell order")
+    tsel.add_argument("ticker")
+    tsel.add_argument("--dollars", type=float, default=None)
+    tsel.add_argument("--all", action="store_true", help="close entire position")
+    tsel.add_argument("--broker", choices=["robinhood", "alpaca"], default="robinhood")
+    tsel.add_argument("--live", action="store_true")
+    tsel.set_defaults(func=cmd_trade)
+    tk = tr_sub.add_parser("kill", help="toggle emergency KILL_SWITCH (on, off, status)")
+    tk.add_argument("kill_action", nargs="?", default="status", choices=["on", "off", "status"])
+    tk.set_defaults(func=cmd_trade)
 
     p = sub.add_parser("congresslab", help="do senators' disclosed stock purchases beat the market?")
     p.add_argument("--source", default=None, help="a folder with the Senate data set (instead of downloading it)")

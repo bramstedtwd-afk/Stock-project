@@ -128,3 +128,78 @@ def high_correlations(
         if r is not None and r >= threshold:
             hits.append((h, round(r, 2)))
     return sorted(hits, key=lambda pair: -pair[1])
+
+
+def _round_strike(val: float, step: float) -> float:
+    return round(round(val / step) * step, 2)
+
+
+def spread_plan(
+    ticker: str,
+    price: float,
+    regime: str,
+    vol_info: dict | None = None,
+    budget: float = 35.0,
+) -> dict | None:
+    """Defined-risk $1-$5 vertical spread blueprint (Playbook v54 §9a, pure offline math)."""
+    if not ticker or not price or price <= 0:
+        return None
+    vol_info = vol_info or {}
+    vreg = str(vol_info.get("regime") or "normal").lower()
+    mreg = str(regime or "mixed").lower()
+    direction = "bearish" if mreg == "down" else "bullish"
+
+    step = 5.0 if price >= 200 else (2.5 if price >= 100 else 1.0)
+    width = step if step >= 1.0 else 1.0
+    if price < 80:
+        width = 1.0
+    elif budget >= 200 and price >= 100:
+        width = 2.5 if step == 2.5 else 5.0
+    elif step == 5.0:
+        width = 5.0
+    elif step == 2.5:
+        width = 2.5
+    else:
+        width = 1.0
+
+    atm = _round_strike(price, step)
+    if vreg == "expensive":
+        structure = "bear call credit spread" if direction == "bearish" else "bull put credit spread"
+        if direction == "bearish":
+            short_k = atm
+            long_k = round(short_k + width, 2)
+        else:
+            short_k = atm
+            long_k = round(max(1.0, short_k - width), 2)
+        est_risk = round(width * 100 * 0.65, 2)
+    else:
+        structure = "bear put debit spread" if direction == "bearish" else "bull call debit spread"
+        if direction == "bearish":
+            long_k = atm
+            short_k = round(max(1.0, long_k - width), 2)
+        else:
+            long_k = atm
+            short_k = round(long_k + width, 2)
+        est_risk = round(width * 100 * 0.45, 2)
+
+    actual_width = round(abs(short_k - long_k), 2)
+    if actual_width <= 0:
+        return None
+    fits = est_risk <= float(budget or 0)
+    tag = f"~${est_risk:.0f} risk" + ("" if fits else f" (exceeds ${budget:.0f} cap)")
+    summary = (
+        f"{ticker.upper()} {structure} {long_k:g}/{short_k:g} "
+        f"(21-60d, {tag}, vol {vreg})"
+    )
+    return {
+        "ticker": ticker.upper(),
+        "direction": direction,
+        "structure": structure,
+        "long_strike": long_k,
+        "short_strike": short_k,
+        "width": actual_width,
+        "est_max_risk": est_risk,
+        "dte_window": "21-60d",
+        "fits_budget": fits,
+        "summary": summary,
+    }

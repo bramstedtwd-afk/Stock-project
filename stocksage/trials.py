@@ -39,7 +39,7 @@ KEEP_DAYS = 7                   # changes stay in the brief this long
 LATE = {"PHASE3", "PHASE2/PHASE3"}
 STOPPED = {"SUSPENDED", "TERMINATED", "WITHDRAWN"}
 FINISHING = {"ACTIVE_NOT_RECRUITING", "COMPLETED"}
-MAX_COMPANIES = 25
+MAX_COMPANIES = 40
 
 
 def _get_json(url: str) -> dict:

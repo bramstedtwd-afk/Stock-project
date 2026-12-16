@@ -1,10 +1,23 @@
-# Agentic Trading Routine — Playbook (v53, 2026-12-10)
+# Agentic Trading Routine — Playbook (v54, 2026-12-15)
 
 The trader's complete operating manual. Read it from the Google Drive folder
 **"StockSage"**, file **exactly "StockSage Routine Playbook.md"** (find the
 folder first, then the file inside it; never a bare title search: stray copies
 elsewhere are stale by definition). State the version you loaded, from this
 header, at the top of every report.
+
+**v54: down-regime SGOV-only cash parking, local 4-screen mirror & defined-risk spreads**
+(owner, 2026-12-15). (1) **No SPY parking in down markets (section 4):** when
+`regime` is `down` (SPY below its 200-day average), NEVER park idle cash in SPY
+even on a green day — use **SGOV** (3+ trading days, `$50+`) or keep settled
+cash ready. (2) **Local 4-screen mirror & wider catalyst scan (section 6a):**
+`StockSage Brief.json` (`screens`) and `StockSage Dossier.md` now compute all
+four Playbook screens locally across the universe (`pullbacks`, `movers`,
+`oversold`, `leaders`) and feed `screen_bounce` into the Paper Arena, while SEC
+EDGAR (`50` tickers) and clinical trials (`40` companies) scan wider. (3)
+**Defined-risk spread blueprints (section 9a):** `StockSage Dossier.md` and
+the local Shadow brief surface concrete `$1`–`$5` vertical spread structures
+(`vol.spread_plan`). Start RUN lines with `v54:`.
 
 **v53: volatility/IV rank, correlation guard, option-underlying wake-ups & Paper Arena**
 (owner, 2026-12-10). (1) **Options intelligence:** `StockSage Brief.json` and
@@ -334,7 +347,7 @@ reason; "no setup qualified" or "nothing fits as whole shares" is.
    from the screens, taken or not); a DEPOSIT if the owner added money.
 10. **Housekeeping** on the run starting 10:30-11:30 Eastern (section 11).
 11. **Report** in plain English (section 12), then the **RUN line** last,
-    starting with the playbook version: `v53: held PLD, bought ...`.
+    starting with the playbook version: `v54: held PLD, bought ...`.
 
 ## 2b. When the watcher is silent
 
@@ -576,12 +589,14 @@ simply holding the market. Idle cash tests nothing.
 
 - **Default: settled cash is invested** in the best setups you can score.
   A setup needs a reason, a stop and a target, not perfection.
-- **No setup worth it:** park up to two thirds of settled cash in SPY (tag
-  `SAFE`, setup `index`; parking is not a trade: do not score it with the
-  confidence command, which answers PARK, and do not write an IDEA for it) and keep the rest, at least $10, ready for a setup
-  later the same day. In a down tape (regime `down` and SPY red today) park
-  in **SGOV** (T-bills) instead, and go back to SPY when the regime is no
-  longer down.
+- **No setup worth it:** when the regime is `up` or `mixed`, park up to two
+  thirds of settled cash in SPY (tag `SAFE`, setup `index`; parking is not a
+  trade: do not score it with the confidence command, which answers PARK, and
+  do not write an IDEA for it) and keep the rest, at least $10, ready for a
+  setup later the same day. **In a `down` regime (SPY below its 200-day
+  average, v54), NEVER park idle cash in SPY — even on a green day:** park in
+  **SGOV** (T-bills) for cash sitting 3+ days (`$50+`), or keep settled cash
+  ready, and return to SPY parking only once the regime leaves `down`.
 - **SGOV only for money that will sit** (v48): from 11-20 to 11-25 six SGOV
   parks earned well under a dollar in all, and each sale left the money
   unsettled for a day, so runs had almost nothing to spend when setups came.
@@ -709,7 +724,10 @@ information edge (section 6b): `filing`, `guidance`, `insider`, `congress`,
   the valid names. Score the best 3-5 with the confidence command and write
   an IDEA for each.
   Screens are live market data; a ticker outside StockSage's list simply has
-  no look-alike evidence (it scores on the rest). Do not use "relative
+  no look-alike evidence (it scores on the rest). `StockSage Brief.json`
+  (`screens`) and `StockSage Dossier.md` also carry a local mirror of all four
+  screens across the StockSage universe (`pullbacks`, `movers`, `oversold`,
+  `leaders`) whenever Robinhood's own scanner is unavailable or throttled. Do not use "relative
   volume" filters before the close: Robinhood compares today's partial
   volume with a full day's, so everything looks quiet until late.
 - **`get_equity_technical_indicators`**: RSI, MACD, EMAs, ATR, VWAP,
@@ -990,7 +1008,8 @@ line. The owner applies for levels; never ask for one.
   no sensible contract fits, there is no trade: never stretch the budget.
   On a small account, favor `$1`–`$2` wide vertical spreads (or liquid
   stocks/ETFs under `$40`) so max loss stays inside the 10% budget.
-- **Volatility & spread type (v53):** check `brief.vol` (and the Dossier):
+- **Volatility & spread type (v53/v54):** check `brief.vol` (and the Dossier's
+  defined-risk vertical spread ideas from `vol.spread_plan`):
   when vol is `cheap` (rank <= 30), favor debit spreads or long options; when
   `expensive` (rank >= 70), favor credit spreads; when `normal`, prefer stock
   or balanced spreads.
@@ -1053,7 +1072,7 @@ Trade Tags.txt" yourself. Times are UTC, e.g. `2026-11-04T15:10Z`.
     IDEA | time | BUY or SELL | TICKER | setup word | price now | [LEVEL] entry <price> stop <price>, why (taken or not)
     DEPOSIT | time | amount (negative for a withdrawal)
     STOP | time | TICKER | new stop price | target price (optional) | why (optional)
-    RUN | time | account value | settled cash | v53: one plain sentence on what this run did
+    RUN | time | account value | settled cash | v54: one plain sentence on what this run did
     FORECAST | time | question id | my chance | market chance | the question (section 6c)
     RESOLVED | time | question id | YES or NO
 
