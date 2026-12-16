@@ -50,12 +50,13 @@ def audit_day(
     watcher_log: str = "",
     overnight: dict | None = None,
     day: date | None = None,
+    now: datetime | None = None,
 ) -> dict:
     """Audit one trading day and return issues, highlights, stats, and a push-safe summary."""
     from .journal import IDEA_WATCH_LEVELS, stated_entry
 
     memory = memory or {}
-    now_et = datetime.now(timezone.utc).astimezone(ET)
+    now_et = (now or datetime.now(timezone.utc)).astimezone(ET)
     target = (day or now_et.date())
     day_s = target.isoformat()
     is_weekday = target.weekday() < 5
@@ -76,8 +77,12 @@ def audit_day(
 
     if is_weekday:
         seen_hours = {r["at"].astimezone(ET).hour for r in runs}
-        max_h = now_et.hour if target == now_et.date() and now_et.hour < 19 else 18
-        expected = [h for h in SCHEDULED_HOURS_ET if h <= max_h]
+        if target < now_et.date():
+            expected = list(SCHEDULED_HOURS_ET)
+        elif target == now_et.date():
+            expected = [h for h in SCHEDULED_HOURS_ET if (h, 45) <= (now_et.hour, now_et.minute)]
+        else:
+            expected = []
         missing_h = [h for h in expected if h not in seen_hours]
         if missing_h and expected:
             lbls = ", ".join(f"{h % 12 or 12}:35{'AM' if h < 12 else 'PM'}" for h in missing_h[:4])

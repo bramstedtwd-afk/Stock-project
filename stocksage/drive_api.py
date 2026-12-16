@@ -36,6 +36,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import time
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -75,6 +76,34 @@ def _is_dead_refresh_token(exc: Exception) -> bool:
     exception type that varies across google-auth versions.
     """
     return "invalid_grant" in str(exc).lower()
+
+
+_TRANSIENT_TYPES = {"ServerNotFoundError", "TransportError", "HttpLib2Error", "SSLError", "IncompleteRead"}
+
+
+def _is_transient(exc: Exception) -> bool:
+    """True for transient DNS/socket/5xx errors that merit a short retry."""
+    if isinstance(exc, (DriveAuthExpired, DriveNotConfigured)) or _is_dead_refresh_token(exc):
+        return False
+    status = getattr(getattr(exc, "resp", None), "status", None)
+    if status is not None:
+        return int(status) >= 500 or int(status) == 429
+    if isinstance(exc, (TimeoutError, ConnectionError, OSError)):
+        return True
+    return type(exc).__name__ in _TRANSIENT_TYPES
+
+
+def _retry(fn, attempts: int = 3, delays: tuple[float, ...] = (1.0, 2.0), sleep=time.sleep):
+    """Run `fn()`, retrying transient network errors with short backoff."""
+    for idx in range(attempts):
+        try:
+            return fn()
+        except Exception as exc:
+            if idx + 1 >= attempts or not _is_transient(exc):
+                raise
+            delay = delays[min(idx, len(delays) - 1)] if delays else 0.0
+            if delay > 0:
+                sleep(delay)
 
 
 def credentials_available() -> bool:
@@ -130,7 +159,7 @@ def get_service():
     if not creds or not creds.valid:
         if creds and creds.expired and creds.refresh_token:
             try:
-                creds.refresh(Request())
+                _retry(lambda: creds.refresh(Request()))
             except Exception as exc:
                 if not _is_dead_refresh_token(exc):
                     raise
@@ -179,8 +208,8 @@ def find_file(service, name: str, parent_id: str | None = None) -> str | None:
     q = f"name = '{_escape(name)}' and trashed = false"
     if parent_id:
         q += f" and '{parent_id}' in parents"
-    results = (
-        service.files()
+    results = _retry(
+        lambda: service.files()
         .list(q=q, spaces="drive", fields="files(id, name)", pageSize=1)
         .execute()
     )
@@ -194,7 +223,7 @@ def ensure_folder(service, name: str = FOLDER_NAME) -> str:
     if existing:
         return existing
     meta = {"name": name, "mimeType": FOLDER_MIME}
-    created = service.files().create(body=meta, fields="id").execute()
+    created = _retry(lambda: service.files().create(body=meta, fields="id").execute())
     return created["id"]
 
 
@@ -204,14 +233,14 @@ def upload_or_update(
     """Create the file if it doesn't exist, or overwrite its content in
     place if it does — a real update, no version-numbered files needed.
     Returns the file id."""
-    media = _media(content.encode("utf-8"), mime_type)
+    data = content.encode("utf-8")
     existing = find_file(service, name, parent_id=folder_id)
     if existing:
-        service.files().update(fileId=existing, media_body=media).execute()
+        _retry(lambda: service.files().update(fileId=existing, media_body=_media(data, mime_type)).execute())
         return existing
     meta = {"name": name, "parents": [folder_id]}
-    created = (
-        service.files().create(body=meta, media_body=media, fields="id").execute()
+    created = _retry(
+        lambda: service.files().create(body=meta, media_body=_media(data, mime_type), fields="id").execute()
     )
     return created["id"]
 
@@ -261,8 +290,8 @@ def modified_time(name: str):
     folder = find_file(service, FOLDER_NAME)
     if folder is None:
         return None
-    res = (
-        service.files()
+    res = _retry(
+        lambda: service.files()
         .list(q=f"name = '{_escape(name)}' and trashed = false and '{folder}' in parents",
               spaces="drive", fields="files(id, modifiedTime)", pageSize=1)
         .execute()
@@ -280,7 +309,7 @@ def download_file(service, name: str, folder_id: str) -> bytes | None:
     fid = find_file(service, name, parent_id=folder_id)
     if fid is None:
         return None
-    return service.files().get_media(fileId=fid).execute()
+    return _retry(lambda: service.files().get_media(fileId=fid).execute())
 
 
 def pull_brain_snapshot(dest_path: str | Path) -> Path | None:

@@ -647,7 +647,10 @@ def cmd_watch_trader(args) -> int:
     """Wake the trading routine the moment a holding moves or has news."""
     from . import watcher
 
-    return watcher.main([args.action])
+    argv = [args.action]
+    if getattr(args, "value", None) is not None:
+        argv.append(args.value)
+    return watcher.main(argv)
 
 
 def cmd_keys(args) -> int:
@@ -1175,6 +1178,18 @@ def cmd_dossier(args) -> int:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     print(text)
+    return 0
+
+
+def cmd_shadow(args) -> int:
+    """Build and print the local Shadow Co-Trader Brief (zero Claude usage)."""
+    from . import shadow
+
+    shadow.run_shadow(
+        notify_phone=bool(args.notify),
+        use_gemini=not bool(args.no_ai),
+        as_json=bool(args.json),
+    )
     return 0
 
 
@@ -2231,8 +2246,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_alerts)
 
     p = sub.add_parser("watch-trader", help="wake the trading routine when a holding moves or has news "
-                       "(install, off, status, once, test, serve, standby)")
-    p.add_argument("action", nargs="?", default="status", choices=["install", "off", "status", "once", "serve", "test", "standby"])
+                       "(install, off, status, once, test, serve, standby, outage)")
+    p.add_argument("action", nargs="?", default="status",
+                   choices=["install", "off", "status", "once", "serve", "test", "standby", "outage"])
+    p.add_argument("value", nargs="?", default=None, help="for outage: hours (default 12) or 'off'")
     p.set_defaults(func=cmd_watch_trader)
 
     p = sub.add_parser("switch-login", help="point this computer at another Robinhood login (read-only)")
@@ -2322,6 +2339,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("audit-day", help="run the post-close daily audit over runs, ideas, watcher, and overnight test")
     p.set_defaults(func=cmd_audit_day)
+
+    p = sub.add_parser("shadow", help="local backup co-trader brief while the cloud trader is offline")
+    p.add_argument("--notify", action="store_true", help="send a privacy-safe ntfy push summary")
+    p.add_argument("--no-ai", action="store_true", help="skip optional Gemini Flash synthesis")
+    p.add_argument("--json", action="store_true", help="print machine-readable JSON")
+    p.set_defaults(func=cmd_shadow)
 
     p = sub.add_parser("congresslab", help="do senators' disclosed stock purchases beat the market?")
     p.add_argument("--source", default=None, help="a folder with the Senate data set (instead of downloading it)")

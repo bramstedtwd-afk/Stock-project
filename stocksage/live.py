@@ -202,7 +202,10 @@ def odds(fetch=None, limit: int = 6) -> list[dict]:
             outcomes.append({"outcome": m.get("groupItemTitle") or m.get("question") or "", "chance": round(yes, 3)})
         outcomes.sort(key=lambda o: -o["chance"])
         if outcomes:
-            out.append({"question": e.get("title", ""), "ends": str(e.get("endDate", ""))[:10], "top": outcomes[:3]})
+            row = {"question": e.get("title", ""), "ends": str(e.get("endDate", ""))[:10], "top": outcomes[:3]}
+            if e.get("slug"):
+                row["slug"] = e["slug"]
+            out.append(row)
     return out
 
 

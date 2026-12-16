@@ -182,6 +182,8 @@ def _status_chips(folder: Path, now: float) -> list[str]:
     from datetime import datetime, timezone
 
     chips: list[str] = []
+    state: dict = {}
+    mem: dict = {}
     try:
         state = json.loads((folder / "watcher_state.json").read_text(encoding="utf-8"))
         from . import watcher
@@ -206,6 +208,14 @@ def _status_chips(folder: Path, now: float) -> list[str]:
         arenas = ((mem.get("paper") or {}).get("arenas") or {}).get("closed")
         if arenas:
             chips.append(f"Paper Arena: {arenas} closed")
+    except Exception:
+        pass
+    try:
+        from . import watcher
+
+        off_flag, _ = watcher.trader_offline(datetime.fromtimestamp(now, timezone.utc), mem, state)
+        if off_flag:
+            chips.append("Trader: OFFLINE")
     except Exception:
         pass
     return chips
@@ -236,6 +246,20 @@ def render_page(now: float | None = None, path: Path | None = None) -> str:
     nav_links = ['<a href="#sheet">Sheet</a>']
     if live:
         nav_links.insert(0, '<a href="#live-sec">Live</a>')
+
+    shadow_block = ""
+    try:
+        s_path = path.parent / "shadow_brief.txt"
+        s_text = s_path.read_text(encoding="utf-8")
+        if s_text.strip() and (now - s_path.stat().st_mtime) < 86400:
+            idx = 1 if live else 0
+            nav_links.insert(idx, '<a href="#shadow">Shadow</a>')
+            shadow_block = (
+                '<section id="shadow" class="card"><h2>Shadow Co-Trader Brief</h2>'
+                f'<pre>{html.escape(s_text)}</pre></section>'
+            )
+    except OSError:
+        pass
 
     dossier_block = ""
     try:
@@ -301,7 +325,7 @@ pre {{ white-space:pre-wrap; word-wrap:break-word; margin:0; font:13px/1.48 ui-m
 button {{ background:var(--pill); color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:8px 14px; font-weight:600; cursor:pointer; }}
 </style></head><body><main>
 <div class="stamp"><strong>StockSage</strong> &middot; {html.escape(stamp)} &middot; read-only</div>
-{nav_html}{chips_html}{banner}{live_block}{dossier_block}<section id="sheet" class="card"><h2>Today</h2><pre>{html.escape(text)}</pre></section>{trades}{audit_block}
+{nav_html}{chips_html}{banner}{live_block}{shadow_block}{dossier_block}<section id="sheet" class="card"><h2>Today</h2><pre>{html.escape(text)}</pre></section>{trades}{audit_block}
 <button onclick="location.reload()">Reload</button>
 <script>
 // Refresh the live overview each minute: a GET of plain text, shown as text (never as HTML).

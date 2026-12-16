@@ -1260,6 +1260,33 @@ def scheduled_run_done(now: datetime, memory: dict) -> bool:
     return bool(ran and ran >= run)
 
 
+OFFLINE_GRACE = timedelta(minutes=15)
+OFFLINE_ALERT_KINDS = ("NEAR", "TARGET", "GIVEBACK", "HALFWAY")
+
+
+def trader_offline(now: datetime, memory: dict, state: dict | None = None) -> tuple[bool, str]:
+    """True when the cloud trader appears offline (manual outage window, missed scheduled
+    :35 run by 15+ minutes during trader hours, or unanswered wake-up 15+ minutes old).
+    Returns False when no baseline `last_run` exists so minimal fixtures keep normal flow."""
+    state = state or {}
+    until = _when(state.get("outage_until"))
+    if until is not None and now < until:
+        return True, f"outage mode until {until.astimezone(ET).strftime('%a %I:%M %p ET')}"
+    last_run = _when((memory.get("trader") or {}).get("last_run"))
+    if last_run is None:
+        return False, ""
+    utc = now.astimezone(timezone.utc)
+    slot = utc.replace(minute=SCHEDULED_MINUTE, second=0, microsecond=0)
+    if slot > utc:
+        slot -= timedelta(hours=1)
+    if slot.weekday() < 5 and 12 <= slot.hour <= 23 and utc - slot >= OFFLINE_GRACE and last_run < slot:
+        return True, f"missed {slot.astimezone(ET).strftime('%I:%M %p ET').lstrip('0')} scheduled run"
+    fired = _when(state.get("last_fire"))
+    if fired is not None and OFFLINE_GRACE <= now - fired <= timedelta(hours=6) and last_run < fired:
+        return True, "last wake-up unanswered"
+    return False, ""
+
+
 def _self_checks(state: dict, now: datetime, memory: dict, push=None) -> None:
     """The watcher's own failures go to the owner's phone, because a fractional position
     has no other stop: (1) no stock price for ten minutes in the session, once a day;
@@ -1402,17 +1429,48 @@ def tick(state: dict, now: datetime, *, quote, crypto_quote, news, memory: dict,
             log("outside 9:30-4:00 and these cannot be traded now (fractional shares): left to the next "
                 "scheduled run: " + "; ".join(later))
             events = [e for e in events if e not in later]
+    day = now.astimezone(ET).date().isoformat()
+    is_offline, offline_why = trader_offline(now, memory, state)
     if any(e.startswith("STOP") for e in events):
-        phone("StockSage: a stop was touched", "A position in the agentic account touched the stop the trader "
-              "set. The trader is being woken to act on it.", push)
+        if is_offline:
+            tickers = [t for t in (_event_ticker(e) for e in events if e.startswith("STOP")) if t]
+            who = ", ".join(dict.fromkeys(tickers)) or "a holding"
+            phone("StockSage: STOP touched (trader offline)",
+                  f"STOP touched on {who} and the cloud trader is offline ({offline_why}). "
+                  "Open Robinhood to handle the agentic account yourself.", push)
+        else:
+            phone("StockSage: a stop was touched", "A position in the agentic account touched the stop the trader "
+                  "set. The trader is being woken to act on it.", push)
     if any(e.startswith("LIMIT") for e in events):
         log(events[0])
-        phone("StockSage: daily loss limit", "The agentic account hit its daily loss limit. The trader is being "
-              "told: no new buys today, exits and stops only. Your switch: Robinhood trade approvals ON.", push)
+        if is_offline:
+            phone("StockSage: daily loss limit (trader offline)",
+                  f"Daily loss limit hit while the cloud trader is offline ({offline_why}). "
+                  "Open Robinhood and check the agentic account yourself.", push)
+        else:
+            phone("StockSage: daily loss limit", "The agentic account hit its daily loss limit. The trader is being "
+                  "told: no new buys today, exits and stops only. Your switch: Robinhood trade approvals ON.", push)
+    if is_offline and events:
+        if state.get("offline_day") != day:
+            state["offline_day"] = day
+            state["offline_notified"] = []
+        notified = state.setdefault("offline_notified", [])
+        for ev in events:
+            kind = ev.split(":", 1)[0]
+            t = _event_ticker(ev)
+            if kind not in OFFLINE_ALERT_KINDS or not t:
+                continue
+            key = f"{t}:{kind}"
+            if key in notified:
+                continue
+            notified.append(key)
+            state["offline_notified"] = notified[-50:]
+            phone(f"StockSage: {kind} on {t} (trader offline)",
+                  f"{t} triggered {kind} while the cloud trader is offline ({offline_why}). "
+                  "Check your StockSage phone page or Robinhood.", push)
     if any(e.startswith(URGENT) for e in events) and not state.get("urgent"):
         wait = ANSWER_WITHIN_QUIET if near_scheduled_run(now) else ANSWER_WITHIN
         state["urgent"] = {"at": now.isoformat(), "due": (now + wait).isoformat()}
-    day = now.astimezone(ET).date().isoformat()
     pending = state.get("pending", []) + events
     owned = {h["ticker"] for h in held}
     sold = [e for e in pending if e.startswith("STOP") and _event_ticker(e) not in owned]
@@ -1836,6 +1894,13 @@ def status() -> int:
         from .journal import is_crypto, state_dir
 
         memory = json.loads((state_dir() / "watcher_memory.json").read_text(encoding="utf-8"))
+        now = datetime.now(timezone.utc)
+        off_flag, off_why = trader_offline(now, memory, s)
+        if off_flag:
+            print(f"  cloud trader: OFFLINE ({off_why}) — direct phone alerts active")
+        else:
+            last_r = (memory.get("trader") or {}).get("last_run") or "unknown"
+            print(f"  cloud trader: online (last run {last_r})")
         tuned, ranges = tuning(memory), s.get("ranges") or {}
         stocks = [h["ticker"] for h in holdings(memory) if not is_crypto(h["ticker"])]
         if stocks:
@@ -1843,7 +1908,6 @@ def status() -> int:
                   + ", ".join(f"{t} {move_step(t, ranges, tuned['MOVE']):.1%}" for t in stocks))
         print(f"  learned settings: MOVE x{tuned['MOVE']:.2f}, NEAR x{tuned['NEAR']:.2f}, headline wake-ups "
               f"{min(NEWS_CAP, int(tuned['NEWS_CAP']))} a day (STOP and LIMIT are never tuned)")
-        now = datetime.now(timezone.utc)
         ideas = watched_ideas(memory, now, holdings(memory))
         print("  ideas watched for their entry price: "
               + (", ".join(f"{i['ticker']} [{i['level']}] {i['direction']} {_p(i['entry'])}" for i in ideas)
@@ -2014,12 +2078,42 @@ def make_standby(run=None) -> int:
     return 0
 
 
+def outage_cmd(arg: str | None = None) -> int:
+    """Turn manual cloud-trader outage mode on (hours, default 12) or off."""
+    from .envfile import load_env
+
+    load_env()
+    s = load_state()
+    val = (arg or "12").strip().lower()
+    if val in ("off", "clear", "0"):
+        s.pop("outage_until", None)
+        save_state(s)
+        print("Cloud trader outage mode cleared (automatic missed-run detection still active).")
+        return 0
+    try:
+        hours = float(val)
+    except ValueError:
+        print(f"Expected hours (e.g. 18) or 'off', got: {arg}")
+        return 1
+    if hours <= 0 or hours > 168:
+        print("Hours must be between 0 and 168.")
+        return 1
+    until = datetime.now(timezone.utc) + timedelta(hours=hours)
+    s["outage_until"] = until.isoformat()
+    save_state(s)
+    print(f"Cloud trader outage mode ON until {until.astimezone(ET).strftime('%a %I:%M %p ET')} — "
+          "direct phone alerts active.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     action = (argv if argv is not None else sys.argv[1:]) or ["status"]
     if action[0] == "once":
         sent = run_once()
         print(sent or "Nothing worth waking the trader for right now.")
         return 0
+    if action[0] == "outage":
+        return outage_cmd(action[1] if len(action) > 1 else None)
     return {"serve": serve, "install": install, "off": off, "status": status, "test": test,
             "standby": make_standby}.get(action[0], status)()
 
