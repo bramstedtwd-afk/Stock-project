@@ -1245,8 +1245,10 @@ def cmd_trade(args) -> int:
         ks_on, ks_why = executor.kill_switch_active(state_path=sdir)
         alpaca_ok = executor.AlpacaLiveBroker().configured()
         acct = (os.environ.get("STOCKSAGE_AGENTIC_ACCOUNT") or "").strip()
+        _, win_status = executor.live_window_status()
         print("StockSage Execution Engine")
-        print(f"  live execution flag ({executor.LIVE_FLAG_VAR}): {'ON' if executor.live_enabled() else 'OFF (dry-run only)'}")
+        print(f"  live execution ({executor.LIVE_FLAG_VAR}): {win_status}")
+        print(f"  {executor.LIVE_UNTIL_VAR}: {os.environ.get(executor.LIVE_UNTIL_VAR) or 'none'}")
         print(f"  kill switch: {'ON (' + ks_why + ')' if ks_on else 'off'}")
         print(f"  Robinhood agentic lock: {executor._mask_acct(acct) if acct else 'UNSET'}")
         print(f"  Alpaca Live keys: {'set' if alpaca_ok else 'not set'}")
@@ -1261,13 +1263,15 @@ def cmd_trade(args) -> int:
 
     if action == "auto":
         rep = shadow.build_shadow_report(mem, brief, state=wstate, quote=watcher.yahoo_quote)
-        orders = executor.plan_auto_orders(rep, mem, brief)
+        orders = executor.plan_auto_orders(rep, mem, brief, state=st)
         if not orders:
             print("No auto orders planned (all holdings clear of stops/targets and no HIGH/MEDIUM buys).")
             return 0
         for o in orders:
             try:
                 res = executor.execute_order(o, broker=broker, live=live, memory=mem, live_price=o.get("expected_price"))
+                if res.get("mode") == "live":
+                    executor.notify_live_fill(o, broker)
                 print(f"[{res['mode'].upper()}] {o['side'].upper()} {o['ticker']} — {o.get('reason', '')}")
             except executor.ExecutionBlocked as exc:
                 print(f"[BLOCKED] {o['side'].upper()} {o['ticker']}: {exc}")
@@ -1302,6 +1306,8 @@ def cmd_trade(args) -> int:
         }
     try:
         res = executor.execute_order(order, broker=broker, live=live, memory=mem, live_price=live_px)
+        if res.get("mode") == "live":
+            executor.notify_live_fill(order, broker)
         print(f"[{res['mode'].upper()}] {order['side'].upper()} {ticker} ({broker}): {res['status']}")
         return 0
     except executor.ExecutionBlocked as exc:

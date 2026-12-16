@@ -237,3 +237,75 @@ def test_robinhood_and_alpaca_adapters_and_auto_planner(monkeypatch):
     planned = executor.plan_auto_orders(rep, mem, {}, max_order_dollars=60.0)
     assert planned[0]["side"] == "sell" and planned[0]["ticker"] == "SPG"
     assert planned[1]["side"] == "buy" and planned[1]["ticker"] == "PCG" and planned[1]["qty"] == 3
+
+
+def test_executor_live_until_auto_expiry_duplicate_guard_and_notify(monkeypatch, tmp_path):
+    now = datetime(2026, 12, 16, 17, 0, tzinfo=timezone.utc)
+    env_valid = {
+        "STOCKSAGE_AGENTIC_ACCOUNT": "555000111",
+        "STOCKSAGE_LIVE_EXECUTION": "on",
+        "STOCKSAGE_LIVE_UNTIL": "2026-12-16T18:55:00+00:00",
+    }
+    assert executor.live_enabled(env_valid, now=now) is True
+    assert executor.live_enabled(env_valid, now=datetime(2026, 12, 16, 18, 55, tzinfo=timezone.utc)) is False
+
+    class FakeBroker:
+        def __init__(self):
+            self.submitted = []
+
+        def submit(self, order):
+            self.submitted.append(order)
+            return {"id": "ord-x"}
+
+    broker = FakeBroker()
+    sell_spg = {"side": "sell", "ticker": "SPG", "qty": 0.3, "close_all": True, "expected_price": 218.0}
+    # Expired cutoff blocks live submit
+    with pytest.raises(executor.ExecutionBlocked, match="expired"):
+        executor.execute_order(
+            sell_spg,
+            broker="robinhood",
+            live=True,
+            broker_client=broker,
+            env=env_valid,
+            state_path=tmp_path,
+            now=datetime(2026, 12, 16, 19, 0, tzinfo=timezone.utc),
+        )
+
+    # First sell succeeds, second close_all sell same ET day is blocked by duplicate-sell guard
+    res = executor.execute_order(
+        sell_spg,
+        broker="robinhood",
+        live=True,
+        broker_client=broker,
+        env=env_valid,
+        state_path=tmp_path,
+        now=now,
+    )
+    assert res["mode"] == "live"
+    with pytest.raises(executor.ExecutionBlocked, match="duplicate-sell guard"):
+        executor.execute_order(
+            sell_spg,
+            broker="robinhood",
+            live=True,
+            broker_client=broker,
+            env=env_valid,
+            state_path=tmp_path,
+            now=now,
+        )
+
+    # plan_auto_orders respects closed_today in persisted state
+    st = executor._load_state(tmp_path)
+    rep = {"holdings": [{"ticker": "SPG", "status": "STOP TOUCHED", "price": 218.0, "stop": 218.49}], "candidates": []}
+    assert executor.plan_auto_orders(rep, {}, {}, state=st, now=now) == []
+
+    # Privacy-safe live fill push
+    monkeypatch.setenv("STOCKSAGE_NTFY_TOPIC", "test-topic")
+    pushed = []
+    assert executor.notify_live_fill(
+        sell_spg,
+        "robinhood",
+        push=lambda url, data, headers: pushed.append((headers["Title"], data.decode())),
+    ) is True
+    assert pushed[0][0] == "StockSage LIVE: SELL SPG"
+    assert "$" not in pushed[0][1] and "555000111" not in pushed[0][1]
+

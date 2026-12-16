@@ -30,8 +30,10 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 ET = ZoneInfo("America/New_York")
+CT = ZoneInfo("America/Chicago")
 
 LIVE_FLAG_VAR = "STOCKSAGE_LIVE_EXECUTION"
+LIVE_UNTIL_VAR = "STOCKSAGE_LIVE_UNTIL"
 KILL_SWITCH_VAR = "STOCKSAGE_KILL_SWITCH"
 KILL_SWITCH_FILE = "KILL_SWITCH"
 
@@ -75,9 +77,38 @@ def _int_env(name: str, default: int, env=None) -> int:
         return default
 
 
-def live_enabled(env=None) -> bool:
-    val = str(_env_map(env).get(LIVE_FLAG_VAR) or "").strip().lower()
-    return val in ("on", "true", "1", "yes")
+def _parse_iso(raw: str | None) -> datetime | None:
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def live_window_status(env=None, now: datetime | None = None) -> tuple[bool, str]:
+    """Return `(is_live_allowed, human_status)` honoring both flag and optional hard cutoff."""
+    em = _env_map(env)
+    val = str(em.get(LIVE_FLAG_VAR) or "").strip().lower()
+    if val not in ("on", "true", "1", "yes"):
+        return False, "OFF (dry-run only)"
+    raw_until = str(em.get(LIVE_UNTIL_VAR) or "").strip()
+    if not raw_until:
+        return True, "ON (no auto-expiry)"
+    cutoff = _parse_iso(raw_until)
+    if cutoff is None:
+        return False, f"OFF (invalid {LIVE_UNTIL_VAR})"
+    cur = now or datetime.now(timezone.utc)
+    if cur >= cutoff:
+        return False, f"OFF (live window expired at {cutoff.astimezone(CT).strftime('%a %I:%M %p CT')})"
+    return True, f"ON (auto-off {cutoff.astimezone(CT).strftime('%a %I:%M %p CT')} / {cutoff.astimezone(ET).strftime('%I:%M %p ET')})"
+
+
+def live_enabled(env=None, now: datetime | None = None) -> bool:
+    ok, _ = live_window_status(env=env, now=now)
+    return ok
 
 
 def _state_root(state_path: Path | None = None) -> Path:
@@ -192,7 +223,14 @@ def validate_order(
         reasons.append(f"unknown broker '{br}'")
 
     day = now.astimezone(ET).date().isoformat()
-    orders_today = int(state.get("orders_today") or 0) if state.get("orders_day") == day else 0
+    same_day = state.get("orders_day") == day
+    orders_today = int(state.get("orders_today") or 0) if same_day else 0
+    closed_today = set(state.get("closed_today") or []) if same_day else set()
+    bought_today = set(state.get("bought_today") or []) if same_day else set()
+    if side == "sell" and close_all and ticker in closed_today:
+        reasons.append(f"already closed {ticker} today (duplicate-sell guard)")
+    if side == "buy" and ticker in bought_today:
+        reasons.append(f"already bought {ticker} today (duplicate-buy guard)")
     cap_orders = _int_env("STOCKSAGE_DAILY_ORDER_CAP", DEFAULT_DAILY_ORDER_CAP, em)
     if side == "buy" and orders_today >= cap_orders:
         reasons.append(f"daily buy order cap reached ({orders_today}/{cap_orders})")
@@ -237,8 +275,13 @@ def validate_order(
         if drift > MAX_QUOTE_DRIFT:
             reasons.append(f"live price {live_price:.2f} drifted {drift:.1%} from expected {float(exp_px):.2f}")
 
-    if live and not live_enabled(em):
-        reasons.append(f"double-lock: set {LIVE_FLAG_VAR}=on in .env to enable live execution")
+    if live:
+        ok_live, why_live = live_window_status(em, now=now)
+        if not ok_live:
+            if "expired" in why_live:
+                reasons.append(f"double-lock: {why_live}")
+            else:
+                reasons.append(f"double-lock: set {LIVE_FLAG_VAR}=on in .env to enable live execution")
 
     return reasons
 
@@ -439,15 +482,52 @@ def execute_order(
     resp = broker_client.submit(order)
 
     day = now.astimezone(ET).date().isoformat()
-    if str(order.get("side") or "").lower() == "buy":
-        st["orders_today"] = (int(st.get("orders_today") or 0) if st.get("orders_day") == day else 0) + 1
+    if st.get("orders_day") != day:
         st["orders_day"] = day
+        st["orders_today"] = 0
+        st["closed_today"] = []
+        st["bought_today"] = []
+    side_l = str(order.get("side") or "").lower()
+    t_up = str(order.get("ticker") or "").upper()
+    if side_l == "buy":
+        st["orders_today"] = int(st.get("orders_today") or 0) + 1
+        bought = list(st.get("bought_today") or [])
+        if t_up and t_up not in bought:
+            bought.append(t_up)
+        st["bought_today"] = bought
+    elif side_l == "sell" and order.get("close_all"):
+        closed = list(st.get("closed_today") or [])
+        if t_up and t_up not in closed:
+            closed.append(t_up)
+        st["closed_today"] = closed
     st["last_live_at"] = now.isoformat(timespec="seconds")
     if state is None:
         _save_state(sdir, st)
 
     _audit_log(lp, f"{now.isoformat(timespec='seconds')} | LIVE | {broker} | {order.get('side')} {order.get('ticker')} | acct {_mask_acct(acct)}")
     return {"mode": "live", "status": "submitted", "broker": broker, "order": dict(order), "response": resp}
+
+
+def notify_live_fill(order: dict, broker: str, push=None) -> bool:
+    """Send a privacy-safe ntfy push on live order submission (never dollars or account ids)."""
+    from . import notify
+
+    topic = notify.topic_from_env()
+    if not topic:
+        return False
+    side = str(order.get("side") or "").upper()
+    ticker = str(order.get("ticker") or "").upper()
+    title = f"StockSage LIVE: {side} {ticker}"
+    body = f"{side} {ticker} submitted on {broker} (agentic account). Open Robinhood or StockSage to verify."
+    try:
+        (push or notify._post)(
+            notify.NTFY_URL.format(topic=topic),
+            body.encode("utf-8"),
+            {"Title": title, "Priority": "high", "Tags": "white_check_mark"},
+        )
+        return True
+    except Exception:
+        return False
 
 
 def plan_auto_orders(
@@ -457,10 +537,19 @@ def plan_auto_orders(
     *,
     max_order_dollars: float = DEFAULT_MAX_ORDER_DOLLARS,
     cash: float | None = None,
+    state: dict | None = None,
+    now: datetime | None = None,
 ) -> list[dict]:
     """Playbook v54 exit-first planner over a Shadow Co-Trader report (pure, never submits)."""
     memory = memory or {}
     brief = brief or {}
+    state = state or {}
+    now = now or datetime.now(timezone.utc)
+    day = now.astimezone(ET).date().isoformat()
+    same_day = state.get("orders_day") == day
+    closed_today = set(state.get("closed_today") or []) if same_day else set()
+    bought_today = set(state.get("bought_today") or []) if same_day else set()
+
     orders: list[dict] = []
     holdings = report.get("holdings") or []
     open_lots = {str(o.get("ticker") or "").upper(): o for o in memory.get("open") or []}
@@ -468,7 +557,7 @@ def plan_auto_orders(
     for h in holdings:
         t = str(h.get("ticker") or "").upper()
         st = h.get("status")
-        if st in ("STOP TOUCHED", "TARGET REACHED"):
+        if st in ("STOP TOUCHED", "TARGET REACHED") and t not in closed_today:
             lot = open_lots.get(t) or {}
             entry = float(lot.get("entry") or h.get("entry") or 0)
             din = float(lot.get("dollars_in") or 0)
@@ -486,7 +575,8 @@ def plan_auto_orders(
     avail_cash = float(cash if cash is not None else ((memory.get("trader") or {}).get("cash") or 0.0))
     if len(holdings) < 5 and avail_cash >= 15.0:
         for c in report.get("candidates") or []:
-            if c.get("level") not in ("HIGH", "MEDIUM"):
+            t_cand = str(c.get("ticker") or "").upper()
+            if not t_cand or t_cand in bought_today or c.get("level") not in ("HIGH", "MEDIUM"):
                 continue
             px = float(c.get("price") or 0)
             stop = c.get("stop")
