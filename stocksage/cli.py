@@ -1262,6 +1262,18 @@ def cmd_trade(args) -> int:
     live = bool(getattr(args, "live", False))
 
     if action == "auto":
+        tags_text = None
+        if live:
+            try:
+                from . import drive_api, journal
+
+                tags_text = drive_api.read_drive_text(journal.TAGS_NAME)
+            except Exception:
+                tags_text = None
+            active, why_active = executor.cloud_trader_active(mem, tags_text)
+            if active:
+                print(f"[BLOCKED] {why_active}; refusing trade auto --live")
+                return 2
         rep = shadow.build_shadow_report(mem, brief, state=wstate, quote=watcher.yahoo_quote)
         orders = executor.plan_auto_orders(rep, mem, brief, state=st)
         if not orders:
@@ -1269,7 +1281,15 @@ def cmd_trade(args) -> int:
             return 0
         for o in orders:
             try:
-                res = executor.execute_order(o, broker=broker, live=live, memory=mem, live_price=o.get("expected_price"))
+                res = executor.execute_order(
+                    o,
+                    broker=broker,
+                    live=live,
+                    check_cloud_trader=True,
+                    tags_text=tags_text,
+                    memory=mem,
+                    live_price=o.get("expected_price"),
+                )
                 if res.get("mode") == "live":
                     executor.notify_live_fill(o, broker)
                 print(f"[{res['mode'].upper()}] {o['side'].upper()} {o['ticker']} — {o.get('reason', '')}")

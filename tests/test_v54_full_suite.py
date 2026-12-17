@@ -325,3 +325,54 @@ def test_executor_live_until_auto_expiry_duplicate_guard_and_notify(monkeypatch,
     assert pushed[0][0] == "StockSage LIVE: SELL SPG"
     assert "$" not in pushed[0][1] and "555000111" not in pushed[0][1]
 
+
+def test_executor_blocks_live_auto_when_cloud_trader_active_within_70_minutes(tmp_path):
+    now = datetime(2026, 12, 16, 17, 0, tzinfo=timezone.utc)
+    env_valid = {
+        "STOCKSAGE_AGENTIC_ACCOUNT": "555000111",
+        "STOCKSAGE_LIVE_EXECUTION": "on",
+    }
+    active_tags = "RUN | 2026-12-16T16:40Z | 375.00 | 80.00 | v54: alive 20m ago\n"
+    stale_tags = "RUN | 2026-12-16T15:45Z | 375.00 | 80.00 | v54: 75m ago\n"
+
+    is_active, why = executor.cloud_trader_active(tags_text=active_tags, now=now)
+    assert is_active is True and "20m ago" in why
+    assert executor.cloud_trader_active(tags_text=stale_tags, now=now) == (False, "")
+
+    class FakeBroker:
+        def __init__(self):
+            self.submitted = []
+
+        def submit(self, order):
+            self.submitted.append(order)
+            return {"id": "ord-guard"}
+
+    broker = FakeBroker()
+    sell_spg = {"side": "sell", "ticker": "SPG", "qty": 0.3, "close_all": True, "expected_price": 218.0}
+    with pytest.raises(executor.ExecutionBlocked, match="cloud trader active"):
+        executor.execute_order(
+            sell_spg,
+            broker="robinhood",
+            live=True,
+            check_cloud_trader=True,
+            tags_text=active_tags,
+            broker_client=broker,
+            env=env_valid,
+            state_path=tmp_path,
+            now=now,
+        )
+    assert broker.submitted == []
+
+    ok = executor.execute_order(
+        sell_spg,
+        broker="robinhood",
+        live=True,
+        check_cloud_trader=True,
+        tags_text=stale_tags,
+        broker_client=broker,
+        env=env_valid,
+        state_path=tmp_path,
+        now=now,
+    )
+    assert ok["mode"] == "live" and len(broker.submitted) == 1
+

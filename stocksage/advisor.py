@@ -1169,11 +1169,14 @@ def publish_brief(
     brief_path = out_dir / f"StockSage Brief - {date.today().isoformat()}.json"
     brief_path.write_text(json.dumps(packet, indent=2), encoding="utf-8")
     written = [str(brief_path)]
+    _write_local_brief(packet)
 
+    mem_snap = _load_trade_memory()
+    dossier_text = None
     try:
         from . import scout
 
-        dossier_text = scout.build_dossier(packet, _load_trade_memory(), packet.get("filings"))
+        dossier_text = scout.build_dossier(packet, mem_snap, packet.get("filings"))
         _write_local_dossier(dossier_text)
         dossier_path = out_dir / scout.DOSSIER_NAME
         dossier_path.write_text(dossier_text, encoding="utf-8")
@@ -1181,9 +1184,21 @@ def publish_brief(
     except Exception as exc:
         log.warning("dossier skipped: %s", exc)
 
-    if include_playbook and ROUTINE_PATH.exists():
+    pb_text = playbook_for_publishing() if (include_playbook and ROUTINE_PATH.exists()) else None
+    try:
+        from . import runpack
+
+        runpack_text = runpack.build_run_pack(packet, mem_snap, dossier_text=dossier_text, playbook_text=pb_text)
+        _write_local_runpack(runpack_text)
+        runpack_path = out_dir / runpack.RUNPACK_NAME
+        runpack_path.write_text(runpack_text, encoding="utf-8")
+        written.append(str(runpack_path))
+    except Exception as exc:
+        log.warning("run pack skipped: %s", exc)
+
+    if pb_text is not None:
         dest = out_dir / "StockSage Routine Playbook.md"
-        dest.write_text(playbook_for_publishing(), encoding="utf-8")
+        dest.write_text(pb_text, encoding="utf-8")
         written.append(str(dest))
     if include_snapshot:
         # Export straight to the Drive folder — NOT via write_snapshot(),
@@ -1247,15 +1262,29 @@ def _load_trade_memory() -> dict:
     return {}
 
 
-def _write_local_dossier(text: str) -> None:
+def _write_local_text(filename: str, text: str) -> None:
     from .journal import state_dir
 
     try:
         d = state_dir()
         d.mkdir(parents=True, exist_ok=True)
-        (d / "dossier.md").write_text(text, encoding="utf-8")
+        (d / filename).write_text(text, encoding="utf-8")
     except OSError:
         pass
+
+
+def _write_local_dossier(text: str) -> None:
+    _write_local_text("dossier.md", text)
+
+
+def _write_local_runpack(text: str) -> None:
+    _write_local_text("run_pack.md", text)
+
+
+def _write_local_brief(packet: dict) -> None:
+    import json
+
+    _write_local_text("brief.json", json.dumps(packet))
 
 
 def publish_brief_via_api(
@@ -1299,15 +1328,33 @@ def publish_brief_via_api(
     snap = export_brain(
         _Path(STATE_DIR) / "publish-snapshot.db", db_path=engine.db.path
     )
+    _write_local_brief(packet)
+    mem_snap = _load_trade_memory()
     dossier_text = None
     try:
         from . import scout
 
-        dossier_text = scout.build_dossier(packet, _load_trade_memory(), packet.get("filings"))
+        dossier_text = scout.build_dossier(packet, mem_snap, packet.get("filings"))
         _write_local_dossier(dossier_text)
     except Exception as exc:
         log.warning("dossier skipped: %s", exc)
-    result = publish_via_api(json.dumps(packet, indent=2), playbook_text, snap, dossier_text=dossier_text)
+    runpack_text = None
+    try:
+        from . import runpack
+
+        runpack_text = runpack.build_run_pack(
+            packet, mem_snap, dossier_text=dossier_text, playbook_text=playbook_text
+        )
+        _write_local_runpack(runpack_text)
+    except Exception as exc:
+        log.warning("run pack skipped: %s", exc)
+    result = publish_via_api(
+        json.dumps(packet, indent=2),
+        playbook_text,
+        snap,
+        dossier_text=dossier_text,
+        runpack_text=runpack_text,
+    )
     try:                     # the routine's tag file must be created by this app to be readable later
         from .drive_api import read_or_create_text
         from .journal import TAGS_HEADER, TAGS_NAME

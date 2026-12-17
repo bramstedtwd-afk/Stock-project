@@ -46,6 +46,7 @@ DEFAULT_MAX_ORDER_DOLLARS = 100.0
 DEFAULT_MAX_POS_PCT = 0.25
 DEFAULT_DAILY_ORDER_CAP = 6
 MAX_QUOTE_DRIFT = 0.03
+CLOUD_TRADER_ACTIVE_MINUTES = 70
 CASH_LIKE = {"SGOV", "BIL", "SHV"}
 STATE_FILE = "executor_state.json"
 LOG_FILE = "executor.log"
@@ -86,6 +87,43 @@ def _parse_iso(raw: str | None) -> datetime | None:
         return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
     except ValueError:
         return None
+
+
+def cloud_trader_active(
+    memory: dict | None = None,
+    tags_text: str | None = None,
+    *,
+    now: datetime | None = None,
+    active_minutes: int = CLOUD_TRADER_ACTIVE_MINUTES,
+) -> tuple[bool, str]:
+    """Return (True, reason) when the cloud trader logged a RUN line within `active_minutes`."""
+    now = now or datetime.now(timezone.utc)
+    stamps: list[datetime] = []
+    if tags_text:
+        try:
+            from . import journal
+
+            for run in journal.parse_runs(tags_text):
+                dt = run.get("at")
+                if isinstance(dt, datetime):
+                    stamps.append(dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc))
+        except Exception:
+            pass
+    if isinstance(memory, dict):
+        last_run = _parse_iso((memory.get("trader") or {}).get("last_run"))
+        if last_run:
+            stamps.append(last_run)
+        runs = memory.get("runs")
+        if isinstance(runs, list) and runs and isinstance(runs[-1], dict):
+            dt = _parse_iso(runs[-1].get("at"))
+            if dt:
+                stamps.append(dt)
+    recent = [dt for dt in stamps if -300 <= (now - dt).total_seconds() <= active_minutes * 60]
+    if not recent:
+        return False, ""
+    latest = max(recent)
+    mins = max(0, int((now - latest).total_seconds() // 60))
+    return True, f"cloud trader ran {mins}m ago (within {active_minutes}m guard)"
 
 
 def live_window_status(env=None, now: datetime | None = None) -> tuple[bool, str]:
@@ -173,6 +211,8 @@ def validate_order(
     broker: str = "robinhood",
     account_number: str = "",
     live: bool = False,
+    check_cloud_trader: bool = False,
+    tags_text: str | None = None,
     env=None,
     state_path: Path | None = None,
     now: datetime | None = None,
@@ -282,6 +322,10 @@ def validate_order(
                 reasons.append(f"double-lock: {why_live}")
             else:
                 reasons.append(f"double-lock: set {LIVE_FLAG_VAR}=on in .env to enable live execution")
+        if check_cloud_trader:
+            active, why_active = cloud_trader_active(memory, tags_text, now=now)
+            if active:
+                reasons.append(f"cloud trader active: {why_active}; refusing live auto-trade to prevent duplicate execution")
 
     return reasons
 
@@ -432,6 +476,8 @@ def execute_order(
     *,
     broker: str = "robinhood",
     live: bool = False,
+    check_cloud_trader: bool = False,
+    tags_text: str | None = None,
     memory: dict | None = None,
     equity: float | None = None,
     live_price: float | None = None,
@@ -464,6 +510,8 @@ def execute_order(
         broker=broker,
         account_number=acct,
         live=live,
+        check_cloud_trader=check_cloud_trader,
+        tags_text=tags_text,
         env=em,
         state_path=sdir,
         now=now,

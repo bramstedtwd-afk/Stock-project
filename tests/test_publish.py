@@ -99,7 +99,11 @@ def test_publish_via_api_end_to_end(tmp_path, monkeypatch):
 
     result = publish_brief_via_api(engine, max_price=30.0)
     assert set(result["files"]) == {
-        "StockSage Brief.json", "StockSage Dossier.md", "StockSage Routine Playbook.md", "brain-snapshot.db"
+        "StockSage Brief.json",
+        "StockSage Dossier.md",
+        "StockSage Run Pack.md",
+        "StockSage Routine Playbook.md",
+        "brain-snapshot.db",
     }
     brief_id = result["files"]["StockSage Brief.json"]
     packet = json.loads(svc.db[brief_id]["content"])

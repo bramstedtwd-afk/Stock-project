@@ -50,6 +50,7 @@ FOLDER_NAME = "StockSage"
 FOLDER_MIME = "application/vnd.google-apps.folder"
 BRIEF_NAME = "StockSage Brief.json"
 DOSSIER_NAME = "StockSage Dossier.md"
+RUNPACK_NAME = "StockSage Run Pack.md"
 PLAYBOOK_NAME = "StockSage Routine Playbook.md"
 
 
@@ -409,7 +410,8 @@ def fill_account_from_drive(service, folder_id, local_text: str) -> str | None:
 
 
 def publish_via_api(brief_json: str, playbook_text: str, snapshot_path: Path,
-                    dossier_text: str | None = None) -> dict:
+                    dossier_text: str | None = None,
+                    runpack_text: str | None = None) -> dict:
     """Push the research brief, playbook, and brain snapshot straight to
     Drive via the API — the no-install alternative to a locally-synced
     folder. Each file is updated in place under one fixed name, so the
@@ -424,6 +426,10 @@ def publish_via_api(brief_json: str, playbook_text: str, snapshot_path: Path,
     if dossier_text:
         written[DOSSIER_NAME] = upload_or_update(
             service, DOSSIER_NAME, dossier_text, "text/markdown", folder_id,
+        )
+    if runpack_text:
+        written[RUNPACK_NAME] = upload_or_update(
+            service, RUNPACK_NAME, runpack_text, "text/markdown", folder_id,
         )
     # The brief is always safe to refresh — it describes right now. The
     # playbook is not: publishing it from a stale checkout is how a v7 copy

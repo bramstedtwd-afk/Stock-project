@@ -1675,6 +1675,44 @@ def state_dir():
     return Path(override).expanduser() if override else Path("~/.stocksage").expanduser()
 
 
+def _refresh_run_pack(summary: dict, upload: bool) -> None:
+    """Keep local & Drive `StockSage Run Pack.md` fresh whenever trade memory rebuilds."""
+    from . import runpack
+
+    brief = {}
+    folder = state_dir()
+    for name in ("brief.json", "watcher_brief.json"):
+        p = folder / name
+        if p.exists():
+            try:
+                got = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(got, dict) and got:
+                    brief = got
+                    break
+            except (OSError, ValueError):
+                pass
+    if not brief and upload:
+        try:
+            from .drive_api import BRIEF_NAME, read_drive_text
+
+            raw = read_drive_text(BRIEF_NAME)
+            got = json.loads(raw) if raw else {}
+            if isinstance(got, dict):
+                brief = got
+        except Exception:
+            brief = {}
+    text = runpack.build_run_pack(brief, summary)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "run_pack.md").write_text(text, encoding="utf-8")
+    except OSError:
+        pass
+    if upload:
+        from .drive_api import publish_text
+
+        publish_text(runpack.RUNPACK_NAME, text)
+
+
 def _save_and_publish(summary: dict, upload: bool) -> None:
     try:
         summary["wisdom"] = wisdom(summary)
@@ -1696,6 +1734,10 @@ def _save_and_publish(summary: dict, upload: bool) -> None:
             publish_text(TRADES_NAME, report)
         except Exception:
             pass
+    try:
+        _refresh_run_pack(summary, upload)
+    except Exception:
+        pass
 
 
 def _read_drive_tags() -> str:
