@@ -582,7 +582,7 @@ def check(state: dict, now: datetime, held: list[dict], quote, crypto_quote, new
                              f"the daily loss limit is {DAILY_LOSS_LIMIT:.0%}. Playbook: no new buys until "
                              "tomorrow; manage exits and stops")
     last_news = state.get("news_checked")
-    if news is not None and (not last_news or now - datetime.fromisoformat(last_news) >= NEWS_EVERY):
+    if in_hours and news is not None and (not last_news or now - datetime.fromisoformat(last_news) >= NEWS_EVERY):
         state["news_checked"] = now.isoformat()
         first_look = "news_seen" not in state      # the first check only learns what is already out
         seen = set(state.get("news_seen", []))

@@ -130,6 +130,14 @@ def earnings(day, fetch=None, limit: int | None = 15) -> list[dict]:
 LISTED = re.compile(r"\((?:NYSE American|NYSE Arca|NYSE|NASDAQ|Nasdaq|Cboe|OTCQX|OTCQB)\s*:\s*([A-Z][A-Z.]{0,5})\)")
 PERSONAL = re.compile(r"\b(my|I|I'm|I've)\b.*\?|should i\b|grandkids|adult kids|stepmother|stepfather|wedding|"
                       r"\binherit|retire(ment|e)?\b.*\b(my|i)\b|moneyist|ask the|dear ", re.I)
+PR_SPAM = re.compile(
+    r"robbins llp|pomerantz|rosen law|glancy prongay|kessler topaz|bronstein,?\s+gewirtz|"
+    r"schall law|levi\s*&\s*korsinsky|hagens berman|faruqi\s*&\s*faruqi|bernstein liebhard|"
+    r"bragar eagel|block\s*&\s*leviton|kirby mcinerney|shareholder (?:alert|investigation|notice|reminder)|"
+    r"class action|securities fraud|loss recovery|reminds (?:investors|shareholders)|"
+    r"encourages investors|deadline alert|lead plaintiff|should contact .*?(?:llp|law\b)",
+    re.I,
+)
 
 
 def rss(url: str, source: str, fetch=None, now: datetime | None = None, fresh: timedelta = FRESH,
@@ -138,11 +146,13 @@ def rss(url: str, source: str, fetch=None, now: datetime | None = None, fresh: t
     listing, tagging each with its ticker (wire feeds are full of foreign PR)."""
     now = now or datetime.now(timezone.utc)
     root = ElementTree.fromstring((fetch or _get)(url).encode("utf-8"))
-    out = []
+    out, seen_titles = [], set()
     for item in root.iter("item"):
         title = html.unescape((item.findtext("title") or "").strip())
         ticker = None
         if listed_only:
+            if PR_SPAM.search(title):
+                continue
             m = LISTED.search(html.unescape(item.findtext("description") or "") + " " + title)
             if not m:
                 continue
@@ -155,6 +165,10 @@ def rss(url: str, source: str, fetch=None, now: datetime | None = None, fresh: t
         except (TypeError, ValueError):
             continue
         if title and now - at <= fresh:
+            key = re.sub(r"\W+", " ", title.lower())[:60]
+            if key in seen_titles:
+                continue
+            seen_titles.add(key)
             row = {"title": title[:160], "source": source, "hours_ago": round((now - at).total_seconds() / 3600, 1)}
             if ticker:
                 row["ticker"] = ticker

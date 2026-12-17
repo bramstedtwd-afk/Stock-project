@@ -637,3 +637,22 @@ def test_possessives_around_buy_are_not_treated_as_quoted_opinion_noise():
     assert watcher.material("Apple to buy Disney's stake in Hulu for $9 billion") is True
     assert watcher.material('Analyst says "buy the dip" in Nvidia') is False
     assert watcher.material("Analyst says \u201cbuy the dip\u201d in Nvidia") is False
+
+
+def test_stock_news_does_not_fire_overnight():
+    memory = {"open": [{"ticker": "PCG", "dollars_in": 45.0, "entry": 14.53, "opened": "2026-11-02T15:00+00:00"}]}
+    overnight = datetime(2026, 11, 3, 6, 14, tzinfo=timezone.utc)       # 1:14 AM ET (00:14 CT)
+    state = {"news_seen": []}
+    events_night = watcher.check(
+        state, overnight, watcher.holdings(memory),
+        quotes({"PCG": (14.50, 0.0), "SPY": (690.0, 0.0)}), lambda t: None,
+        _headline("PG&E raises dividend and outlook"), triage=lambda title, t: True,
+    )
+    assert events_night == []
+    assert "news_checked" not in state
+    events_day = watcher.check(
+        state, NOW, watcher.holdings(memory),
+        quotes({"PCG": (14.50, 0.0), "SPY": (690.0, 0.0)}), lambda t: None,
+        _headline("PG&E raises dividend and outlook"), triage=lambda title, t: True,
+    )
+    assert events_day == ["NEWS: PCG: PG&E raises dividend and outlook (X)"]

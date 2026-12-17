@@ -134,6 +134,31 @@ def _round_strike(val: float, step: float) -> float:
     return round(round(val / step) * step, 2)
 
 
+def options_budget(memory: dict | None, default: float = 35.0) -> float:
+    """Per-spread max risk cap (10% of agentic equity, floored at $25; Playbook §9a)."""
+    if not isinstance(memory, dict):
+        return default
+    equity = None
+    trader = memory.get("trader")
+    if isinstance(trader, dict) and trader.get("equity") is not None:
+        equity = trader.get("equity")
+    if equity is None:
+        runs = memory.get("runs")
+        if isinstance(runs, list) and runs and isinstance(runs[-1], dict):
+            equity = runs[-1].get("equity")
+    if equity is None:
+        acct = memory.get("account")
+        if isinstance(acct, dict):
+            equity = acct.get("equity")
+    try:
+        eq = float(equity)
+        if eq > 0:
+            return max(25.0, round(eq * 0.10, 2))
+    except (TypeError, ValueError):
+        pass
+    return default
+
+
 def spread_plan(
     ticker: str,
     price: float,
@@ -141,7 +166,7 @@ def spread_plan(
     vol_info: dict | None = None,
     budget: float = 35.0,
 ) -> dict | None:
-    """Defined-risk $1-$5 vertical spread blueprint (Playbook v54 §9a, pure offline math)."""
+    """Defined-risk $0.50-$5 vertical spread blueprint (Playbook v54 §9a, pure offline math)."""
     if not ticker or not price or price <= 0:
         return None
     vol_info = vol_info or {}
@@ -149,18 +174,16 @@ def spread_plan(
     mreg = str(regime or "mixed").lower()
     direction = "bearish" if mreg == "down" else "bullish"
 
-    step = 5.0 if price >= 200 else (2.5 if price >= 100 else 1.0)
-    width = step if step >= 1.0 else 1.0
-    if price < 80:
+    step = 5.0 if price >= 200 else (2.5 if price >= 100 else (1.0 if price >= 35 else 0.5))
+    width = step
+    if price < 35:
+        width = 0.5
+    elif price < 80:
         width = 1.0
     elif budget >= 200 and price >= 100:
         width = 2.5 if step == 2.5 else 5.0
-    elif step == 5.0:
-        width = 5.0
-    elif step == 2.5:
-        width = 2.5
     else:
-        width = 1.0
+        width = step
 
     atm = _round_strike(price, step)
     if vreg == "expensive":
@@ -170,13 +193,13 @@ def spread_plan(
             long_k = round(short_k + width, 2)
         else:
             short_k = atm
-            long_k = round(max(1.0, short_k - width), 2)
+            long_k = round(max(step, short_k - width), 2)
         est_risk = round(width * 100 * 0.65, 2)
     else:
         structure = "bear put debit spread" if direction == "bearish" else "bull call debit spread"
         if direction == "bearish":
             long_k = atm
-            short_k = round(max(1.0, long_k - width), 2)
+            short_k = round(max(step, long_k - width), 2)
         else:
             long_k = atm
             short_k = round(long_k + width, 2)

@@ -237,26 +237,33 @@ def _candidates_and_wisdom_section(brief: dict, memory: dict) -> list[str]:
     from . import vol as vol_mod
 
     regime = str(((brief.get("market") or {}).get("regime") or {}).get("label") or memory.get("regime_now") or "mixed")
-    spreads: list[str] = []
+    budget = vol_mod.options_budget(memory)
+    spread_plans: list[dict] = []
     seen_sp: set[str] = set()
+    spread_pool: list[tuple[str, float]] = []
     for grp in ("focus", "candidates"):
         for item in brief.get(grp) or []:
             t = str(item.get("ticker") or "").upper()
             if not t or t in seen_sp or item.get("earnings_blackout"):
                 continue
             px = item.get("price")
-            if not px:
-                continue
-            seen_sp.add(t)
-            sp = vol_mod.spread_plan(t, float(px), regime, vol_map.get(t))
-            if sp:
-                spreads.append(sp["summary"])
-            if len(spreads) >= 3:
-                break
-        if len(spreads) >= 3:
-            break
-    if spreads:
-        lines.append("- **Defined-risk vertical spread ideas (§9a):** " + "; ".join(spreads))
+            if px:
+                seen_sp.add(t)
+                spread_pool.append((t, float(px)))
+    for rows in sc.values():
+        for r in rows or []:
+            t = str(r.get("ticker") or "").upper()
+            px = r.get("price")
+            if t and px and t not in seen_sp:
+                seen_sp.add(t)
+                spread_pool.append((t, float(px)))
+    for t, px in spread_pool:
+        sp = vol_mod.spread_plan(t, px, regime, vol_map.get(t), budget=budget)
+        if sp:
+            spread_plans.append(sp)
+    spread_plans.sort(key=lambda sp: (not sp["fits_budget"], sp["est_max_risk"]))
+    if spread_plans:
+        lines.append("- **Defined-risk vertical spread ideas (§9a):** " + "; ".join(sp["summary"] for sp in spread_plans[:3]))
     return lines + [""]
 
 

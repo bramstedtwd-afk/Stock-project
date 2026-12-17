@@ -223,17 +223,34 @@ def build_shadow_report(
         cash_park = f"Regime is {regime}: idle cash may park in SPY (up to 2/3 settled) or wait for HIGH/MEDIUM setups."
 
     vol_map = brief.get("vol") or {}
+    raw_screens = (brief.get("screens") or {}).get("screens") or {}
+    budget = vol.options_budget(memory)
+    spread_pool: list[tuple[str, float]] = []
+    seen_sp: set[str] = set()
+    for cand in cands:
+        t = str(cand.get("ticker") or "").upper()
+        px = cand.get("price")
+        if t and px and t not in seen_sp:
+            seen_sp.add(t)
+            spread_pool.append((t, float(px)))
+    for rows in raw_screens.values():
+        for r in rows or []:
+            t = str(r.get("ticker") or "").upper()
+            px = r.get("price")
+            if t and px and t not in seen_sp:
+                seen_sp.add(t)
+                spread_pool.append((t, float(px)))
     spread_ideas = []
-    for cand in cands[:3]:
-        sp = vol.spread_plan(cand["ticker"], cand.get("price") or 0, str(regime), vol_map.get(cand["ticker"]))
+    for t, px in spread_pool:
+        sp = vol.spread_plan(t, px, str(regime), vol_map.get(t), budget=budget)
         if sp:
             spread_ideas.append(sp)
+    spread_ideas.sort(key=lambda sp: (not sp["fits_budget"], sp["est_max_risk"]))
     if not spread_ideas and spy_price:
-        sp = vol.spread_plan("SPY", spy_price, str(regime), vol_map.get("SPY"))
+        sp = vol.spread_plan("SPY", spy_price, str(regime), vol_map.get("SPY"), budget=budget)
         if sp:
             spread_ideas.append(sp)
 
-    raw_screens = (brief.get("screens") or {}).get("screens") or {}
     screens_summary = {
         k: [f"{r['ticker']} (RSI {r.get('rsi14', '?')})" for r in (rows or [])[:4]]
         for k, rows in raw_screens.items()

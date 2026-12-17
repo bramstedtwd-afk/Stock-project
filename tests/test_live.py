@@ -83,3 +83,16 @@ def test_tests_never_reach_the_network(tmp_path, monkeypatch):
     monkeypatch.setenv("STOCKSAGE_STATE", str(tmp_path))
     w = live.wire([], now=NOW)
     assert w["headlines"] == [] and w["calendar"] == []
+
+
+def test_press_releases_skip_law_firm_spam_and_duplicates():
+    feed = rss([
+        ("Investors of Starfighters Space Should Contact Robbins LLP for Information", "(NYSE: FJET)", "Tue, 03 Nov 2026 14:30:00 GMT"),
+        ("Shareholder Alert: Class Action Investigation Into Acme", "(NASDAQ: ACME)", "Tue, 03 Nov 2026 14:30:00 GMT"),
+        ("Oracle Announces Pricing of Notes", "/PRNewswire/ -- Oracle (NYSE: ORCL) today", "Tue, 03 Nov 2026 14:30:00 GMT"),
+        ("Oracle Announces Pricing of Notes", "/PRNewswire/ -- Oracle (NYSE: ORCL) today", "Tue, 03 Nov 2026 14:25:00 GMT"),
+    ])
+    got = live.rss(live.PRESS, "PR Newswire", fetch=lambda _u: feed, now=NOW, listed_only=True)
+    assert len(got) == 1
+    assert got[0]["ticker"] == "ORCL"
+    assert got[0]["title"] == "Oracle Announces Pricing of Notes"

@@ -102,6 +102,22 @@ def test_playbook_v54_sgov_down_regime_and_spread_plan():
     sp_bull_debit = vol.spread_plan("PCG", 15.0, "up", {"regime": "cheap"}, budget=60.0)
     assert sp_bull_debit and sp_bull_debit["structure"] == "bull call debit spread" and sp_bull_debit["fits_budget"]
 
+    sp_small = vol.spread_plan("PCG", 15.0, "down", {"regime": "normal"}, budget=35.0)
+    assert sp_small and sp_small["width"] == 0.5 and sp_small["est_max_risk"] == 22.5 and sp_small["fits_budget"] is True
+    assert vol.options_budget({"trader": {"equity": 375.25}}) == 37.52
+    assert vol.options_budget({"trader": {"equity": 200.0}}) == 25.0
+
+    dossier = scout.build_dossier(
+        {
+            "market": {"regime": {"label": "down"}},
+            "focus": [{"ticker": "MA", "price": 640.0, "verdict": "BUY"}],
+            "screens": {"screens": {"leaders": [{"ticker": "PCG", "price": 15.0, "rsi14": 62.0}]}},
+        },
+        {"regime_now": "down", "runs": [{"equity": 350.0}]},
+    )
+    spread_line = [ln for ln in dossier.splitlines() if "Defined-risk vertical spread ideas" in ln][0]
+    assert spread_line.split("Defined-risk vertical spread ideas (§9a):** ")[1].startswith("PCG ")
+
 
 def test_shadow_v54_shares_mode_and_paper_screen_bounce():
     mem = {
