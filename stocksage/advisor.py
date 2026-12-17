@@ -1252,14 +1252,20 @@ def _load_trade_memory() -> dict:
 
     from .journal import state_dir
 
+    candidates: list[dict] = []
     for name in ("trade_memory.json", "watcher_memory.json"):
         p = state_dir() / name
         if p.exists():
             try:
-                return json.loads(p.read_text(encoding="utf-8"))
+                data = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(data, dict) and data:
+                    candidates.append(data)
             except (OSError, ValueError):
                 pass
-    return {}
+    if not candidates:
+        return {}
+    candidates.sort(key=lambda m: str(m.get("as_of") or ""), reverse=True)
+    return candidates[0]
 
 
 def _write_local_text(filename: str, text: str) -> None:

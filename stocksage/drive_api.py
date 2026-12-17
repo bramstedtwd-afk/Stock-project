@@ -409,6 +409,16 @@ def fill_account_from_drive(service, folder_id, local_text: str) -> str | None:
     return local_text.replace(PLACEHOLDER, m.group(1)) if m else None
 
 
+def _exec_resumable(req):
+    """Run a resumable Drive upload via `next_chunk()`, falling back to `execute()` for mocks."""
+    if callable(getattr(req, "next_chunk", None)):
+        resp = None
+        while resp is None:
+            _, resp = _retry(lambda: req.next_chunk())
+        return resp
+    return req.execute()
+
+
 def publish_via_api(brief_json: str, playbook_text: str, snapshot_path: Path,
                     dossier_text: str | None = None,
                     runpack_text: str | None = None) -> dict:
@@ -459,21 +469,25 @@ def publish_via_api(brief_json: str, playbook_text: str, snapshot_path: Path,
 
         existing = find_file(service, "brain-snapshot.db", parent_id=folder_id)
         if existing:
-            _retry(lambda: service.files().update(
+            _retry(lambda: _exec_resumable(service.files().update(
                 fileId=existing,
-                media_body=MediaFileUpload(str(snapshot_path), mimetype="application/x-sqlite3"),
-            ).execute())
+                media_body=MediaFileUpload(
+                    str(snapshot_path), mimetype="application/x-sqlite3",
+                    resumable=True, chunksize=2 * 1024 * 1024,
+                ),
+            )))
             written["brain-snapshot.db"] = existing
         else:
             meta = {"name": "brain-snapshot.db", "parents": [folder_id]}
             created = _retry(
-                lambda: service.files()
-                .create(
+                lambda: _exec_resumable(service.files().create(
                     body=meta,
-                    media_body=MediaFileUpload(str(snapshot_path), mimetype="application/x-sqlite3"),
+                    media_body=MediaFileUpload(
+                        str(snapshot_path), mimetype="application/x-sqlite3",
+                        resumable=True, chunksize=2 * 1024 * 1024,
+                    ),
                     fields="id",
-                )
-                .execute()
+                ))
             )
             written["brain-snapshot.db"] = created["id"]
     out = {"folder_id": folder_id, "files": written}

@@ -188,3 +188,12 @@ def test_publish_via_api_and_journal_refresh_run_pack(tmp_path, monkeypatch):
 
     monkeypatch.setattr(drive_api, "publish_text", broken_publish)
     jr._save_and_publish(summary, upload=True)   # must never raise
+
+
+def test_advisor_load_trade_memory_prefers_newer_as_of(tmp_path, monkeypatch):
+    from stocksage import advisor
+
+    monkeypatch.setenv("STOCKSAGE_STATE", str(tmp_path))
+    (tmp_path / "trade_memory.json").write_text(json.dumps({"as_of": "2026-12-16T19:39+00:00", "tag": "older"}), encoding="utf-8")
+    (tmp_path / "watcher_memory.json").write_text(json.dumps({"as_of": "2026-12-16T23:41+00:00", "tag": "newer"}), encoding="utf-8")
+    assert advisor._load_trade_memory()["tag"] == "newer"

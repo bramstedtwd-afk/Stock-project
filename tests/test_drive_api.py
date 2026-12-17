@@ -572,3 +572,24 @@ def test_a_failed_read_records_nothing_and_never_replaces_the_notes(monkeypatch,
     assert said[0].startswith("Not recorded (Drive): ") and not wrote and not rebuilt
     monkeypatch.undo()
     _ = before
+
+
+def test_exec_resumable_chunks_and_retries_transient_timeout():
+    calls = {"n": 0}
+
+    class FakeResumableReq:
+        def next_chunk(self):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return (0.3, None)
+            if calls["n"] == 2:
+                raise TimeoutError("chunk stalled")
+            if calls["n"] == 3:
+                return (0.8, None)
+            return (1.0, {"id": "snap-123"})
+
+        def execute(self):
+            raise AssertionError("execute() should not run when next_chunk() is available")
+
+    assert drive_api._exec_resumable(FakeResumableReq()) == {"id": "snap-123"}
+    assert calls["n"] == 4
