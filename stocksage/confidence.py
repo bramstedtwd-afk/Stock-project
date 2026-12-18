@@ -486,10 +486,8 @@ def _drive_json(name: str) -> dict:
         return {}
 
 
-def main(argv: list[str] | None = None) -> int:
-    """`python -m stocksage.confidence TICKER --setup pullback [--play SAFE] [--confirm 2] [--sell]`."""
+def build_parser():
     import argparse
-    import sys
 
     p = argparse.ArgumentParser(prog="python -m stocksage.confidence")
     p.add_argument("ticker")
@@ -499,6 +497,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--sell", action="store_true")
     p.add_argument("--jump", type=float, default=None,
                    help="the stock's move today in percent (9 = up 9%%); buys after a 5%%+ jump are scored as chases")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    """`python -m stocksage.confidence TICKER --setup pullback [--play SAFE] [--confirm 2] [--sell]`."""
+    import sys
+
+    p = build_parser()
     a = p.parse_args(sys.argv[1:] if argv is None else argv)
     from .drive_api import BRIEF_NAME
     from .journal import MEMORY_NAME

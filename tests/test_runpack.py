@@ -197,3 +197,30 @@ def test_advisor_load_trade_memory_prefers_newer_as_of(tmp_path, monkeypatch):
     (tmp_path / "trade_memory.json").write_text(json.dumps({"as_of": "2026-12-16T19:39+00:00", "tag": "older"}), encoding="utf-8")
     (tmp_path / "watcher_memory.json").write_text(json.dumps({"as_of": "2026-12-16T23:41+00:00", "tag": "newer"}), encoding="utf-8")
     assert advisor._load_trade_memory()["tag"] == "newer"
+
+
+def test_run_card_confidence_command_parses_with_real_parser_and_has_required_rules():
+    import re
+    from stocksage import confidence
+
+    brief, memory = _sample_brief_and_memory()
+    text = runpack.build_run_pack(brief, memory, playbook_text="# Routine (v54, 2026-12-15)\n")
+
+    m = re.search(r"`(python -m stocksage\.confidence [^`]+)`", text)
+    assert m is not None
+    assert m.group(1) == "python -m stocksage.confidence TICKER --setup S [--play P] --confirm N [--jump PCT] [--sell]"
+
+    parser = confidence.build_parser()
+    buy_ns = parser.parse_args(["PG", "--setup", "pullback", "--play", "SAFE", "--confirm", "2", "--jump", "1.5"])
+    assert buy_ns.ticker == "PG" and buy_ns.setup == "pullback" and buy_ns.play == "SAFE"
+    assert buy_ns.confirm == 2 and buy_ns.jump == 1.5 and buy_ns.sell is False
+
+    sell_ns = parser.parse_args(["WMT", "--setup", "pullback", "--confirm", "0", "--sell"])
+    assert sell_ns.ticker == "WMT" and sell_ns.sell is True
+
+    assert "routine-fire-payload" in text
+    assert "STOP` line for every" in text
+    assert "DEPOSIT | time | amount (negative for a withdrawal)" in text
+    assert "python -m stocksage.journal dispatch cloud-research" in text
+    assert "python -m stocksage.journal dispatch watchdog" in text
+    assert "why (taken or not)" in text
