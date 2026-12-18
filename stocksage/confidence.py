@@ -236,6 +236,31 @@ def _chase(memory: dict, jump: float | None, setup: str) -> tuple[int, str, str 
                 f"({n} graded ideas, need {MIN_IDEAS} and a verdict): MEDIUM at most"), "MEDIUM"
 
 
+def _condition_points(memory: dict, jump: float | None, setup: str, confirmations: int) -> tuple[int, str]:
+    """Self-correcting points from graded market conditions (`drop` -5%+ vs `calm` flat-day buys)."""
+    from .journal import JUMP_AT
+
+    if jump is None or setup in ("inverse", "index"):
+        return 0, ""
+    j = jump / 100 if abs(jump) > 1 else jump
+    conds = (memory.get("ideas") or {}).get("by_condition") or {}
+    if j <= -JUMP_AT:
+        g = conds.get("drop") or {}
+        n = g.get("ideas") or 0
+        avg = g.get("avg_5d") or 0
+        t_val = g.get("t") or 0
+        if n >= MIN_IDEAS and (str(g.get("verdict", "")).startswith("working") or (avg >= 0.015 and t_val >= 2.0)):
+            return 1, (f"DROP: down {-j:.0%} today, and your buy-after-a-5%-drop ideas lean right "
+                       f"({n} graded, avg {avg:+.1%} over 5 days)")
+    elif abs(j) < JUMP_AT and confirmations == 0:
+        g = conds.get("calm") or {}
+        n = g.get("ideas") or 0
+        if str(g.get("verdict", "")).startswith("losing") and n >= MIN_IDEAS:
+            return -1, (f"CALM DAY: flat day with 0 live confirmations, and your calm-day buy ideas lose "
+                        f"({n} graded, avg {g.get('avg_5d', 0):+.1%} over 5 days): wait for a catalyst or dip")
+    return 0, ""
+
+
 CALIBRATE_N = 30          # graded ideas (or trades) needed at each of HIGH and LOW before sizes may widen
 CALIBRATE_T = 2.0         # how clearly HIGH must beat LOW (t of the gap)
 RISK_MULT = {"HIGH": 2.0, "MEDIUM": 1.0, "LOW": 0.5}   # x the risk guide, only once calibrated
@@ -377,6 +402,9 @@ def score(*, side: str = "buy", setup: str = "", asset: str = "stocks", play: st
         cpts, cwhy, cap = _chase(memory, jump, setup)
         if cwhy:
             parts.append((cpts, cwhy))
+        kpts, kwhy = _condition_points(memory, jump, setup, c)
+        if kwhy:
+            parts.append((kpts, kwhy))
     total = sum(p for p, _ in parts)
     level = next((name for name, floor in LEVELS if total >= floor), "NO")
     order = ["NO", "LOW", "MEDIUM", "HIGH"]

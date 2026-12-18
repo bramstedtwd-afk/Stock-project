@@ -570,6 +570,12 @@ HEDGE_SYMBOLS = {
     "SDS": "S&P 500 inverse (2x)", "QID": "Nasdaq 100 inverse (2x)",
     "TLT": "Long Treasury bonds", "GLD": "Gold fund", "SGOV": "T-bills (cash-like)",
 }
+# All-weather trend sleeve (STRATEGY.md: trend-following & dual momentum across asset classes).
+MACRO_TREND_SYMBOLS = {
+    "GLD": "Gold", "TLT": "Long Treasuries", "IEF": "Intermediate Treasuries",
+    "DBC": "Commodities", "UUP": "US Dollar", "VEA": "Developed Intl",
+    "EEM": "Emerging Markets", "SPY": "S&P 500", "QQQ": "Nasdaq 100",
+}
 
 
 def market_regime(indexes: dict, sectors: dict) -> dict:
@@ -685,28 +691,46 @@ def _moves(df) -> dict | None:
     if len(close) < 22:
         return None
     last = float(close.iloc[-1])
-    ch = lambda n: round(last / float(close.iloc[-1 - n]) - 1, 4)  # noqa: E731
+    ch = lambda n: round(last / float(close.iloc[-1 - n]) - 1, 4) if len(close) > n else None  # noqa: E731
     ma50 = float(close.iloc[-50:].mean()) if len(close) >= 50 else None
-    return {"last": round(last, 2), "d1": ch(1), "d5": ch(5), "m1": ch(21),
-            "vs_50d": round(last / ma50 - 1, 4) if ma50 else None, "as_of": str(close.index[-1])[:10]}
+    ma200 = float(close.iloc[-200:].mean()) if len(close) >= 200 else None
+    return {
+        "last": round(last, 2),
+        "d1": ch(1),
+        "d5": ch(5),
+        "m1": ch(21),
+        "m3": ch(63),
+        "vs_50d": round(last / ma50 - 1, 4) if ma50 else None,
+        "vs_200d": round(last / ma200 - 1, 4) if ma200 else None,
+        "as_of": str(close.index[-1])[:10],
+    }
 
 
 def build_market_snapshot(engine) -> dict:
     """The market as of the last completed session, from the same cached price
     history the scan uses: major indexes, volatility, rates, oil, gold, the dollar,
     every sector ranked by its 5-day move, an up/down/mixed regime read, the funds that
-rise in a falling market, and unusual macro readings. Context only."""
+    rise in a falling market, all-weather trend leaders, and unusual macro readings. Context only."""
     market = getattr(engine, "market", None)
     if market is None:
         return {}
     try:
-        market.prefetch(list(MARKET_SYMBOLS) + list(SECTOR_SYMBOLS) + list(HEDGE_SYMBOLS))
+        all_syms = list(dict.fromkeys(
+            list(MARKET_SYMBOLS) + list(SECTOR_SYMBOLS) + list(HEDGE_SYMBOLS) + list(MACRO_TREND_SYMBOLS)
+        ))
+        market.prefetch(all_syms)
     except Exception:
         pass
 
-    def read(symbols):
+    def read(symbols, cache=None):
         out = {}
+        cache = cache or {}
         for sym, label in symbols.items():
+            if sym in cache:
+                m = dict(cache[sym])
+                m["name"] = label
+                out[sym] = m
+                continue
             try:
                 m = _moves(market.history(sym))
             except Exception:
@@ -725,12 +749,34 @@ rise in a falling market, and unusual macro readings. Context only."""
     except Exception:
         drivers = []
     indexes = read(MARKET_SYMBOLS)
-    return {"indexes": indexes,
-            "regime": market_regime(indexes, sectors),
-            "hedges": read(HEDGE_SYMBOLS),
-            "sectors": dict(ranked),
-            "leaders_5d": [k for k, _ in ranked[:3]], "laggards_5d": [k for k, _ in ranked[-3:]],
-            "macro": drivers}
+    hedges = read(HEDGE_SYMBOLS)
+    macro_trend = read(MACRO_TREND_SYMBOLS, cache={**indexes, **hedges})
+    trend_leaders = [
+        {
+            "ticker": sym,
+            "name": m["name"],
+            "last": m["last"],
+            "m1": m.get("m1"),
+            "m3": m.get("m3"),
+            "vs_50d": m.get("vs_50d"),
+            "vs_200d": m.get("vs_200d"),
+            "non_equity": sym not in ("SPY", "QQQ"),
+        }
+        for sym, m in macro_trend.items()
+        if (m.get("vs_50d") or 0) > 0 and (m.get("vs_200d") or 0) > 0 and (m.get("m1") or 0) > 0
+    ]
+    trend_leaders.sort(key=lambda r: -(r["m3"] if r.get("m3") is not None else (r.get("m1") or 0)))
+    return {
+        "indexes": indexes,
+        "regime": market_regime(indexes, sectors),
+        "hedges": hedges,
+        "macro_trend": macro_trend,
+        "trend_leaders": trend_leaders,
+        "sectors": dict(ranked),
+        "leaders_5d": [k for k, _ in ranked[:3]],
+        "laggards_5d": [k for k, _ in ranked[-3:]],
+        "macro": drivers,
+    }
 
 
 def ingest_fills(engine: Engine, orders: list[dict], horizon_days: int = 5) -> dict:

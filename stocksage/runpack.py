@@ -14,7 +14,7 @@ from pathlib import Path
 
 RUNPACK_NAME = "StockSage Run Pack.md"
 MAX_BYTES = 15_360
-_DEFAULT_VERSION = 54
+_DEFAULT_VERSION = 55
 _ROUTINE_PATH = Path(__file__).resolve().parent.parent / "ROUTINE.md"
 
 
@@ -61,7 +61,8 @@ def _run_card(version: int) -> str:
         "9:30–4:00 with no fire payload and nothing tradable in whole shares within 1% spread, check stops, "
         "write `STOP`/`IDEA`/`RUN`, and stop; (5) Score setups with `python -m stocksage.confidence "
         "TICKER --setup S [--play P] --confirm N [--jump PCT] [--sell]` (pass `--confirm 0..3`; never buy "
-        "names up ≥ 1 ATR vs SPY today; ≥ 3 `IDEA` lines every run); (6) **3:35 PM ET check:** decide "
+        "names up ≥ 1 ATR vs SPY today; ≥ 3 `IDEA` lines every run, incl. 1–2 Dossier catalysts "
+        "`trial`/`contract`/`filing`/`guidance`/`insider` when present); (6) **3:35 PM ET check:** decide "
         "overnight holds per position (no earnings before next open, reason intact; fractional shares cannot "
         "sell 4:00 PM–9:30 AM ET); (7) **Housekeeping (§11, 10:30–11:30 ET run only):** after trading and "
         "before `RUN`, run `python -m stocksage.journal dispatch cloud-research` and "

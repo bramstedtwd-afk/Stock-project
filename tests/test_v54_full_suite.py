@@ -86,9 +86,12 @@ def test_widened_scanners_advisor_screens_and_dossier_spreads():
 
 
 def test_playbook_v54_sgov_down_regime_and_spread_plan():
+    import re
+
     routine = Path(__file__).resolve().parent.parent / "ROUTINE.md"
     head = routine.read_text(encoding="utf-8").splitlines()[0]
-    assert "(v54," in head
+    m = re.search(r"\(v(\d+),", head)
+    assert m is not None and int(m.group(1)) >= 54
 
     park_down = confidence.score(side="buy", setup="index", ticker="SPY", regime="down")
     assert park_down["level"] == "PARK"

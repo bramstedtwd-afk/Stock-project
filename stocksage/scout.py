@@ -58,6 +58,14 @@ def _market_section(brief: dict) -> list[str]:
         lead_s = ", ".join(_fmt_sector_entry(r) for r in leaders[:3])
         lag_s = ", ".join(_fmt_sector_entry(r) for r in laggards[:3])
         lines.append(f"- **5-day sectors:** leading {lead_s or 'n/a'} | lagging {lag_s or 'n/a'}")
+    t_leaders = mkt.get("trend_leaders") or []
+    if t_leaders:
+        lines.append(
+            "- **Multi-asset trend leaders (above 50d & 200d):** "
+            + ", ".join(f"`{r['ticker']}` ({_fmt_pct(r.get('m1'))} 1m)" for r in t_leaders[:4])
+        )
+    elif mkt.get("macro_trend"):
+        lines.append("- **Multi-asset trend leaders (above 50d & 200d):** none (cash/SGOV defensive)")
     live = brief.get("live") or {}
     cal = [
         e for e in (live.get("calendar") or [])

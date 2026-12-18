@@ -1,10 +1,27 @@
-# Agentic Trading Routine — Playbook (v54, 2026-12-15)
+# Agentic Trading Routine — Playbook (v55, 2026-12-18)
 
 The trader's complete operating manual. Read it from the Google Drive folder
 **"StockSage"**, file **exactly "StockSage Routine Playbook.md"** (find the
 folder first, then the file inside it; never a bare title search: stray copies
 elsewhere are stale by definition). State the version you loaded, from this
 header, at the top of every report.
+
+**v55: all-weather edges — multi-asset trend arena, catalyst unlock & calm/drop condition scoring**
+(owner, 2026-12-18). (1) **Cut calm-day filler & reward proven washouts (section 3):**
+`confidence` now deducts `-1` (`CALM DAY`) on flat-day buys with `0` live
+confirmations whenever your calm-day `IDEA` record is losing, and awards `+1`
+(`DROP`) on `-5%+` drop buys whenever drop-day ideas lean clearly right.
+(2) **Multi-asset trend sleeve (`macro_trend` / `trend_leaders`):** `Brief`,
+`Dossier`, and `Run Pack` now track liquid non-equity and equity ETFs above
+both their 50-day and 200-day averages (`GLD`, `TLT`, `IEF`, `DBC`, `UUP`,
+`VEA`, `EEM`, `SPY`, `QQQ`) and forward-test non-equity trend leaders in a 5th
+Alpaca Paper Arena challenger (`trend_macro`) during falling stock markets —
+paper only until 30+ closed trades prove an edge. (3) **Uncorrelated
+catalysts:** the `catalyst` Paper Arena now covers all Dossier trials,
+contracts, insider clusters, and `2.02` guidance 8-Ks even outside the brief's
+candidate list; aim to score and log 1–2 Priority Catalyst `IDEA` lines
+(`trial`/`contract`/`filing`/`guidance`/`insider`) each day when present so the
+record learns outside equity-index swings. Start RUN lines with `v55:`.
 
 **v54: down-regime SGOV-only cash parking, local 4-screen mirror & defined-risk spreads**
 (owner, 2026-12-15). (1) **No SPY parking in down markets (section 4):** when
@@ -1072,7 +1089,7 @@ Trade Tags.txt" yourself. Times are UTC, e.g. `2026-11-04T15:10Z`.
     IDEA | time | BUY or SELL | TICKER | setup word | price now | [LEVEL] entry <price> stop <price>, why (taken or not)
     DEPOSIT | time | amount (negative for a withdrawal)
     STOP | time | TICKER | new stop price | target price (optional) | why (optional)
-    RUN | time | account value | settled cash | v54: one plain sentence on what this run did
+    RUN | time | account value | settled cash | v55: one plain sentence on what this run did
     FORECAST | time | question id | my chance | market chance | the question (section 6c)
     RESOLVED | time | question id | YES or NO
 

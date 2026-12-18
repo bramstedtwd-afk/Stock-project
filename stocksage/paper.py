@@ -290,6 +290,7 @@ def arena_candidates(brief: dict | None, memory: dict | None = None) -> list[dic
                 by_ticker[t] = item
 
     out: list[dict] = []
+    ranges = brief.get("ranges") or {}
     # 1. brain_ok: BUY picks in up/mixed regimes with non-negative look-alikes
     if regime in ("up", "mixed"):
         for t, item in by_ticker.items():
@@ -321,7 +322,7 @@ def arena_candidates(brief: dict | None, memory: dict | None = None) -> list[dic
             px, stop, target = lv
             out.append({"arena": "quality_drop", "ticker": t, "setup": "drop", "price": px, "stop": stop, "target": target})
 
-    # 3. catalyst: trials, notable contracts, or insider clusters with valid levels in brief
+    # 3. catalyst: trials, notable contracts, insider clusters, and 2.02 guidance 8-Ks
     cat_tickers: list[tuple[str, str]] = []
     for ch in (brief.get("trials") or {}).get("changes") or []:
         if ch.get("kind") in ("results", "completed") and ch.get("ticker"):
@@ -332,19 +333,36 @@ def arena_candidates(brief: dict | None, memory: dict | None = None) -> list[dic
     for cl in (brief.get("filings") or {}).get("insider_clusters") or []:
         if cl.get("ticker"):
             cat_tickers.append((str(cl["ticker"]).upper(), "insider"))
+    for f8 in filings:
+        ft = str(f8.get("ticker") or "").upper()
+        if ft and ft not in bad_8k and "2.02" in (f8.get("items") or []):
+            cat_tickers.append((ft, "guidance"))
     seen_cat = set()
+    cat_added = 0
     for t, setup in cat_tickers:
-        if t in seen_cat or t not in by_ticker:
+        if cat_added >= 3:
+            break
+        if t in seen_cat or t in bad_8k:
             continue
         seen_cat.add(t)
-        lv = _valid_bracket_levels(by_ticker[t])
+        lv = _valid_bracket_levels(by_ticker[t]) if t in by_ticker else None
         if lv:
             px, stop, target = lv
             out.append({"arena": "catalyst", "ticker": t, "setup": setup, "price": px, "stop": stop, "target": target})
+        else:
+            out.append({
+                "arena": "catalyst",
+                "ticker": t,
+                "setup": setup,
+                "price": None,
+                "stop": None,
+                "target": None,
+                "atr_pct": float(ranges.get(t) or 0.025),
+            })
+        cat_added += 1
 
     # 4. screen_bounce: local 4-screen oversold & pullback hits with valid levels
     sc = (brief.get("screens") or {}).get("screens") or {}
-    ranges = brief.get("ranges") or {}
     seen_sc: set[str] = set()
     for grp_name, setup_lbl in (("oversold", "bounce"), ("pullbacks", "pullback")):
         for row in (sc.get(grp_name) or [])[:4]:
@@ -375,6 +393,36 @@ def arena_candidates(brief: dict | None, memory: dict | None = None) -> list[dic
                     "stop": stop,
                     "target": target,
                 })
+
+    # 5. trend_macro: multi-asset ETFs above 50d & 200d MAs (non-equity only in down regime)
+    t_leaders = (brief.get("market") or {}).get("trend_leaders") or []
+    tm_added = 0
+    for row in t_leaders:
+        if tm_added >= 2:
+            break
+        t = str(row.get("ticker") or "").upper()
+        if not t:
+            continue
+        is_non_eq = bool(row.get("non_equity")) if "non_equity" in row else (t not in ("SPY", "QQQ"))
+        if regime == "down" and not is_non_eq:
+            continue
+        try:
+            px = float(row.get("last") or 0)
+            atr_pct = float(ranges.get(t) or 0.015)
+            if px <= 0 or atr_pct <= 0:
+                continue
+            risk = px * max(0.015, min(0.10, 3.0 * atr_pct))
+            out.append({
+                "arena": "trend_macro",
+                "ticker": t,
+                "setup": "trend",
+                "price": px,
+                "stop": round(px - risk, 2),
+                "target": round(px + 2.0 * risk, 2),
+            })
+            tm_added += 1
+        except (TypeError, ValueError):
+            continue
     return out
 
 
@@ -401,7 +449,15 @@ def mirror_arenas(candidates: list[dict], state: dict, now: datetime | None = No
             acct = account(http)
             equity = float(acct.get("equity") or 0)
             price = last_price(ticker, http)
-            stop, target = float(cand["stop"]), float(cand["target"])
+            if price and (cand.get("stop") is None or cand.get("target") is None):
+                atr_pct = float(cand.get("atr_pct") or 0.025)
+                risk = price * max(0.015, min(0.12, 3.0 * atr_pct))
+                stop, target = round(price - risk, 2), round(price + 2.0 * risk, 2)
+            elif cand.get("stop") is None or cand.get("target") is None:
+                done[key] = {"day": today, "sent": False, "why": f"price {price} outside stop/target"}
+                continue
+            else:
+                stop, target = float(cand["stop"]), float(cand["target"])
             if not price or not (stop < price < target):
                 done[key] = {"day": today, "sent": False, "why": f"price {price} outside stop/target"}
                 continue
