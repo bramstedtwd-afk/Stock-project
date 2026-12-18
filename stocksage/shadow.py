@@ -19,7 +19,7 @@ ET = ZoneInfo("America/New_York")
 CT = ZoneInfo("America/Chicago")
 NEAR_STOP_PCT = 0.015
 BRIEF_NAME = "shadow_brief.txt"
-GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-helium:generateContent"
 
 
 def _num(val) -> float | None:
@@ -72,8 +72,10 @@ def _extract_catalysts(dossier: str) -> list[str]:
 
 
 def _gemini_summary(report: dict, poster=None) -> str:
-    """Optional concise Gemini Flash co-trader synthesis. Uses x-goog-api-key header; never fatal."""
-    key = (os.environ.get("STOCKSAGE_GEMINI_KEY") or os.environ.get("GEMINI_API_KEY") or "").strip()
+    """Optional concise Gemini Helium co-trader synthesis. Uses x-goog-api-key header; never fatal."""
+    from . import gemini
+
+    key = gemini.api_key()
     if not key and poster is None:
         return ""
     compact = {
@@ -88,35 +90,29 @@ def _gemini_summary(report: dict, poster=None) -> str:
             {k: c.get(k) for k in ("ticker", "level", "score", "price", "stop", "target")}
             for c in (report.get("candidates") or [])[:4]
         ],
+        "trend_leaders": (report.get("trend_leaders") or [])[:4],
         "calendar": (report.get("calendar") or [])[:3],
     }
     prompt = (
         "You are StockSage's backup co-trader while the cloud trader is offline. "
         "In 3-5 plain-English bullet points (max 90 words total), summarize what the owner "
         "should watch or manually act on in Robinhood today based strictly on this JSON. "
-        "Do not invent prices or numbers not in the JSON.\n\n"
+        "Do not invent prices or numbers not in the JSON. Never include dollar balances or account numbers.\n\n"
         + json.dumps(compact)
     )
     try:
         if poster is not None:
             return str(poster(prompt) or "").strip()
-        import urllib.request
-
-        body = json.dumps({
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"maxOutputTokens": 220, "temperature": 0.2},
-        }).encode()
-        req = urllib.request.Request(
-            GEMINI_URL,
-            data=body,
-            headers={"Content-Type": "application/json", "x-goog-api-key": key},
-            method="POST",
+        url = gemini.endpoint() if os.environ.get(gemini.MODEL_VAR, "").strip() else GEMINI_URL
+        return gemini.generate(
+            prompt,
+            max_tokens=300,
+            temperature=0.2,
+            thinking_budget=0,
+            timeout=20,
+            url=url,
+            key=key,
         )
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            data = json.loads(resp.read().decode("utf-8", "replace"))
-        cands = data.get("candidates") or []
-        parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
-        return str((parts[0].get("text") if parts else "") or "").strip()
     except Exception:
         return ""
 
@@ -257,6 +253,34 @@ def build_shadow_report(
         if rows
     }
 
+    market = brief.get("market") or {}
+    raw_leaders = brief.get("trend_leaders")
+    if not raw_leaders and isinstance(market, dict):
+        raw_leaders = market.get("trend_leaders")
+    trend_leaders: list[str] = []
+    for item in raw_leaders or []:
+        if isinstance(item, dict):
+            sym = str(item.get("ticker") or "").upper()
+            m3 = _num(item.get("m3"))
+            if sym:
+                trend_leaders.append(f"{sym} ({m3:+.1%})" if m3 is not None else sym)
+        elif item:
+            trend_leaders.append(str(item))
+    if not trend_leaders:
+        macro_trend = brief.get("macro_trend") or (market.get("macro_trend") if isinstance(market, dict) else None) or {}
+        if isinstance(macro_trend, dict):
+            scored_trends = []
+            for sym, info in macro_trend.items():
+                if not isinstance(info, dict):
+                    continue
+                m3 = _num(info.get("m3"))
+                vs200 = _num(info.get("vs_200d"))
+                above = bool(info.get("above_200d")) or (vs200 is not None and vs200 > 0)
+                if above and m3 is not None and m3 > 0:
+                    scored_trends.append((m3, sym))
+            scored_trends.sort(reverse=True)
+            trend_leaders = [f"{sym} ({m3:+.1%})" for m3, sym in scored_trends[:4]]
+
     report = {
         "as_of": now.isoformat(timespec="minutes"),
         "regime": regime,
@@ -267,6 +291,7 @@ def build_shadow_report(
         "holdings": held_rows,
         "candidates": cands[:6],
         "screens": screens_summary,
+        "trend_leaders": trend_leaders[:4],
         "spread_ideas": spread_ideas[:3],
         "calendar": cal[:4],
         "catalysts": _extract_catalysts(dossier),
@@ -293,7 +318,7 @@ def render_shadow_brief(report: dict) -> str:
         f"SHADOW CO-TRADER BRIEF — {et_s} ({ct_s})",
         "=" * 64,
         f"Regime: {report.get('regime', 'unknown')}  |  SPY: {spy_p}{spy_c}  |  Cloud trader: {trader_s}",
-        f"Cash park (v54): {report.get('cash_park_guidance', '')}",
+        f"Cash park (v55): {report.get('cash_park_guidance', '')}",
         "",
         "ACTION NOW / STOP WATCH",
     ]
@@ -312,7 +337,7 @@ def render_shadow_brief(report: dict) -> str:
             f"  [{h['status']}] {h['ticker']}: now {p} | stop {stop}{s_dist} | target {target}{t_dist}{vs} [{mode_tag}]"
         )
 
-    lines += ["", "TOP CANDIDATES (PLAYBOOK v54 CONFIDENCE)"]
+    lines += ["", "TOP CANDIDATES (PLAYBOOK v55 CONFIDENCE)"]
     cands = report.get("candidates") or []
     if not cands:
         lines.append("  No clean BUY candidates passed blackout & confidence checks.")
@@ -346,8 +371,12 @@ def render_shadow_brief(report: dict) -> str:
     for cat in cats:
         lines.append(f"  CATALYST: {cat[:110]}")
 
+    leaders = report.get("trend_leaders") or []
+    if leaders:
+        lines += ["", "MULTI-ASSET TREND LEADERS (v55)", "  " + ", ".join(str(x) for x in leaders)]
+
     if report.get("ai_note"):
-        lines += ["", "GEMINI CO-TRADER NOTE", "  " + report["ai_note"].replace("\n", "\n  ")]
+        lines += ["", "GEMINI HELIUM CO-TRADER NOTE", "  " + report["ai_note"].replace("\n", "\n  ")]
 
     lines += [
         "",

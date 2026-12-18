@@ -120,7 +120,7 @@ def cmd_daily(args) -> int:
             except Exception:
                 pass
             if tags_txt:
-                rep = postclose.audit_day(tags_txt, mem, watcher_log=wlog, overnight=ov)
+                rep = postclose.audit_day(tags_txt, mem, watcher_log=wlog, overnight=ov, use_gemini=True)
                 (sdir / "last_audit.txt").write_text(postclose.render_audit(rep), encoding="utf-8")
                 notify.daily_trader_summary(engine.db, rep)
     except Exception:
@@ -657,7 +657,7 @@ def cmd_keys(args) -> int:
     """Type in the data keys and the trader's API trigger once; each is tested and saved to .env."""
     import getpass
 
-    from . import envfile, finnhub, watcher
+    from . import envfile, finnhub, gemini, watcher
     from .data import tiingo_history
 
     print("Paste each value and press Enter. What you paste stays hidden and is saved only in this")
@@ -665,7 +665,7 @@ def cmd_keys(args) -> int:
     asks = [("STOCKSAGE_TIINGO_KEY", "Tiingo API token (tiingo.com > Account > API)"),
             (finnhub.KEY_VAR, "Finnhub API key (finnhub.io > Dashboard)"),
             ("STOCKSAGE_SEC_CONTACT", "SEC EDGAR contact email (required by sec.gov for live 8-K/Form 4)"),
-            ("STOCKSAGE_GEMINI_KEY", "Gemini API key (optional, for AI news triage in the watcher)"),
+            ("STOCKSAGE_GEMINI_KEY", "Gemini API key (optional, for Gemini Helium news triage & summaries)"),
             (watcher.URL_VAR, "The trading routine's Fire URL (routine > Edit > API trigger)"),
             (watcher.TOKEN_VAR, "The trading routine's API token (shown once when generated)"),
             ("ALPACA_PAPER_KEY_ID", "Alpaca PAPER key ID (alpaca.markets > Paper Trading > API keys)"),
@@ -704,9 +704,9 @@ def cmd_keys(args) -> int:
     url_ok = os.environ.get(watcher.URL_VAR, "").startswith("https://api.anthropic.com/")
     token_ok = bool(os.environ.get(watcher.TOKEN_VAR, "").strip())
     sec_ok = "@" in os.environ.get("STOCKSAGE_SEC_CONTACT", "")
-    gem_ok = bool((os.environ.get("STOCKSAGE_GEMINI_KEY") or os.environ.get("GEMINI_API_KEY") or "").strip())
+    gem_ok = bool(gemini.api_key())
     print(f"  SEC EDGAR contact: {'saved' if sec_ok else 'not set (optional, for live 8-K/Form 4)'}")
-    print(f"  Gemini news triage: {'saved' if gem_ok else 'not set (optional, falls back to keyword filter)'}")
+    print(f"  Gemini Helium ({gemini.model_name()}): {'saved' if gem_ok else 'not set (optional, falls back to keyword filter)'}")
     print(f"  Trader wake-up: {'saved' if url_ok and token_ok else 'not complete'}"
           + ("" if url_ok or not os.environ.get(watcher.URL_VAR) else " (the URL should start https://api.anthropic.com/)"))
     if url_ok and token_ok:
@@ -1373,7 +1373,13 @@ def cmd_audit_day(args) -> int:
     wlog = (sdir / "watcher.log").read_text(encoding="utf-8") if (sdir / "watcher.log").exists() else ""
     ov_path = sdir / "overnight.json"
     ov = _json.loads(ov_path.read_text(encoding="utf-8")) if ov_path.exists() else None
-    rep = postclose.audit_day(tags_txt, mem, watcher_log=wlog, overnight=ov)
+    rep = postclose.audit_day(
+        tags_txt,
+        mem,
+        watcher_log=wlog,
+        overnight=ov,
+        use_gemini=not bool(getattr(args, "no_ai", False)),
+    )
     rendered = postclose.render_audit(rep)
     sdir.mkdir(parents=True, exist_ok=True)
     (sdir / "last_audit.txt").write_text(rendered, encoding="utf-8")
@@ -2492,11 +2498,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_dossier)
 
     p = sub.add_parser("audit-day", help="run the post-close daily audit over runs, ideas, watcher, and overnight test")
+    p.add_argument("--no-ai", action="store_true", help="skip optional Gemini Helium takeaway")
     p.set_defaults(func=cmd_audit_day)
 
     p = sub.add_parser("shadow", help="local backup co-trader brief while the cloud trader is offline")
     p.add_argument("--notify", action="store_true", help="send a privacy-safe ntfy push summary")
-    p.add_argument("--no-ai", action="store_true", help="skip optional Gemini Flash synthesis")
+    p.add_argument("--no-ai", action="store_true", help="skip optional Gemini Helium synthesis")
     p.add_argument("--json", action="store_true", help="print machine-readable JSON")
     p.set_defaults(func=cmd_shadow)
 

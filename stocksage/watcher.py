@@ -994,40 +994,39 @@ def _clean_headline(title: str) -> str:
     return (title or "").replace("\u2018", "'").replace("\u2019", "'").replace("\u201c", '"').replace("\u201d", '"')
 
 
-GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-helium:generateContent"
 
 
 def triage_headline(title: str, ticker: str, poster=None) -> bool:
-    """Optional Gemini Flash gatekeeper for NEWS wake-ups. Returns True when unconfigured
+    """Optional Gemini Helium gatekeeper for NEWS wake-ups. Returns True when unconfigured
     or on any error/timeout; suppresses ONLY on an explicit 'NO' answer."""
-    key = (os.environ.get("STOCKSAGE_GEMINI_KEY") or os.environ.get("GEMINI_API_KEY") or "").strip()
+    from . import gemini
+
+    key = gemini.api_key()
     if not key and poster is None:
         return True
     prompt = (
         f"Ticker: {ticker}\nHeadline: {_clean_headline(title)}\n"
-        "Is this a genuine corporate/market-moving event for this company (earnings, guidance, "
-        "merger/deal, FDA/trial, SEC filing, contract, executive change, concrete analyst upgrade/downgrade), "
-        "rather than opinion commentary, clickbait, listicle, or noise? Reply ONLY YES or NO."
+        f"Is this a genuine corporate/market-moving event ABOUT THIS COMPANY ITSELF ({ticker}) — "
+        f"such as its own earnings, guidance, merger/deal, FDA/trial, SEC filing, major contract, "
+        f"executive change, or an analyst upgrade/downgrade ON {ticker} — rather than an analyst "
+        "note/price target issued BY this bank/brokerage about ANOTHER company, market-wide "
+        "commentary, opinion, clickbait, listicle, or noise? Reply ONLY YES or NO."
     )
     try:
         if poster is not None:
             reply = str(poster(prompt) or "")
         else:
-            import urllib.request
-
-            body = json.dumps({"contents": [{"parts": [{"text": prompt}]}],
-                               "generationConfig": {"maxOutputTokens": 4, "temperature": 0}}).encode()
-            req = urllib.request.Request(
-                GEMINI_URL,
-                data=body,
-                headers={"Content-Type": "application/json", "x-goog-api-key": key},
-                method="POST",
+            url = gemini.endpoint() if os.environ.get(gemini.MODEL_VAR, "").strip() else GEMINI_URL
+            reply = gemini.generate(
+                prompt,
+                max_tokens=16,
+                temperature=0.0,
+                thinking_budget=0,
+                timeout=8,
+                url=url,
+                key=key,
             )
-            with urllib.request.urlopen(req, timeout=8) as resp:
-                data = json.loads(resp.read().decode("utf-8", "replace"))
-            cands = data.get("candidates") or []
-            parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
-            reply = str((parts[0].get("text") if parts else "") or "")
         word = reply.strip().upper().split()[0] if reply.strip() else ""
         return word != "NO"
     except Exception:

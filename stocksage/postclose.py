@@ -8,6 +8,7 @@ figures or account numbers), so it is safe to send via ntfy.
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
@@ -44,6 +45,42 @@ def _day_wakes(tags_text: str, target_day: str) -> list[dict]:
     return [w for w in parse_wakes(tags_text) if _et_day(w["at"]) == target_day]
 
 
+def gemini_takeaway(report: dict, poster=None) -> str:
+    """Optional concise Gemini Helium post-close takeaway using privacy-safe summary fields only."""
+    from . import gemini
+
+    key = gemini.api_key()
+    if not key and poster is None:
+        return ""
+    compact = {
+        "day": report.get("day"),
+        "summary_line": report.get("summary_line"),
+        "stats": report.get("stats") or {},
+        "issues": report.get("issues") or [],
+        "highlights": report.get("highlights") or [],
+    }
+    prompt = (
+        "You are StockSage's post-close auditor. In 2 concise plain-English sentences "
+        "(max 50 words total), summarize how the trading day ran and what deserves "
+        "attention next session based strictly on this JSON. Do not invent numbers and "
+        "never include dollar balances or account numbers.\n\n"
+        + json.dumps(compact)
+    )
+    try:
+        if poster is not None:
+            return str(poster(prompt) or "").strip()
+        return gemini.generate(
+            prompt,
+            max_tokens=160,
+            temperature=0.2,
+            thinking_budget=0,
+            timeout=15,
+            key=key,
+        )
+    except Exception:
+        return ""
+
+
 def audit_day(
     tags_text: str,
     memory: dict | None,
@@ -51,6 +88,8 @@ def audit_day(
     overnight: dict | None = None,
     day: date | None = None,
     now: datetime | None = None,
+    use_gemini: bool = False,
+    poster=None,
 ) -> dict:
     """Audit one trading day and return issues, highlights, stats, and a push-safe summary."""
     from .journal import IDEA_WATCH_LEVELS, stated_entry
@@ -155,7 +194,7 @@ def audit_day(
         f"{len(wakes)} wakes{edge_s} — {issue_s}."
     )
 
-    return {
+    report = {
         "day": day_s,
         "stats": {
             "runs": len(runs),
@@ -172,7 +211,11 @@ def audit_day(
         "issues": issues,
         "highlights": highlights,
         "summary_line": summary_line,
+        "ai_note": "",
     }
+    if use_gemini:
+        report["ai_note"] = gemini_takeaway(report, poster=poster)
+    return report
 
 
 def render_audit(report: dict) -> str:
@@ -195,4 +238,6 @@ def render_audit(report: dict) -> str:
         lines += ["", "NOTES & ATTRIBUTION:"]
         for h in report["highlights"]:
             lines.append(f"  - {h}")
+    if report.get("ai_note"):
+        lines += ["", "HELIUM TAKEAWAY:", "  " + report["ai_note"].replace("\n", "\n  ")]
     return "\n".join(lines).strip() + "\n"
