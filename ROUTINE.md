@@ -25,8 +25,10 @@ record learns outside equity-index swings. Start RUN lines with `v55:`.
 
 **v54: down-regime SGOV-only cash parking, local 4-screen mirror & defined-risk spreads**
 (owner, 2026-12-15). (1) **No SPY parking in down markets (section 4):** when
-`regime` is `down` (SPY below its 200-day average), NEVER park idle cash in SPY
-even on a green day — use **SGOV** (3+ trading days, `$50+`) or keep settled
+`regime` is `down` (one SPY-based definition shared with Trade Memory: SPY below
+its 50-day average AND down 1%+ over 5 days; VIX and sector breadth are context
+only, so this changes when the "never park in SPY" rule fires), NEVER park idle
+cash in SPY even on a green day — use **SGOV** (3+ trading days, `$50+`) or keep settled
 cash ready. (2) **Local 4-screen mirror & wider catalyst scan (section 6a):**
 `StockSage Brief.json` (`screens`) and `StockSage Dossier.md` now compute all
 four Playbook screens locally across the universe (`pullbacks`, `movers`,
@@ -610,8 +612,10 @@ simply holding the market. Idle cash tests nothing.
   thirds of settled cash in SPY (tag `SAFE`, setup `index`; parking is not a
   trade: do not score it with the confidence command, which answers PARK, and
   do not write an IDEA for it) and keep the rest, at least $10, ready for a
-  setup later the same day. **In a `down` regime (SPY below its 200-day
-  average, v54), NEVER park idle cash in SPY — even on a green day:** park in
+  setup later the same day. **In a `down` regime (single SPY-based mood:
+  SPY below its 50-day average AND down 1%+ over 5 days — VIX and sector breadth
+  are context only, so this same rule turns "never park in SPY" on/off), NEVER
+  park idle cash in SPY — even on a green day:** park in
   **SGOV** (T-bills) for cash sitting 3+ days (`$50+`), or keep settled cash
   ready, and return to SPY parking only once the regime leaves `down`.
 - **SGOV only for money that will sit** (v48): from 11-20 to 11-25 six SGOV
@@ -944,11 +948,14 @@ StockSage's tests found no timing rule that beat holding the market over
 decades: a down regime is a reason to trade the short side carefully and
 quickly, not to bet the account on further declines.
 
-**The regime map: what to look for in each kind of market.** The trade
-memory now grades every setup separately per regime (`by_setup_regime`, the
-memory's `regime_now`: up / down / mixed from SPY's trend before today's
-open), and the confidence command uses "this setup in this kind of market"
-once that record or its ideas are decided. These are STARTING HYPOTHESES from
+**The regime map: what to look for in each kind of market.** Both the brief
+and Trade Memory now use one market mood (`regime_now`: `up` when SPY is above
+its 50-day average and up 0.5%+ over 5 days; `down` when SPY is below its 50-day
+average and down 1%+ over 5 days; else `mixed` — VIX and sector breadth are
+shown as context only, not part of the label, and this same `down` label turns
+on the "never park in SPY" rule). The trade memory grades every setup
+separately per regime (`by_setup_regime`), and the confidence command uses
+"this setup in this kind of market" once that record has enough evidence. These are STARTING HYPOTHESES from
 how markets usually behave, not proven edges: write IDEA lines for them in
 every regime and let the grading confirm or kill each one.
 

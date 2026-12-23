@@ -177,11 +177,11 @@ def test_a_proven_losing_setup_is_not_opened_at_all():
                                                    "verdict": "losing money: do less of this"}}}}
     r = cf.score(memory=proven, **strong)
     assert r["level"] == "NO" and any("proven loser" in x for x in r["reasons"])
-    weaker = {"ideas": {"by_setup": {"defensive": {"ideas": 164, "avg_5d": -0.022, "t": -2.5,
+    weaker = {"ideas": {"by_setup": {"defensive": {"ideas": 164, "avg_5d": -0.022, "t": -1.5,
                                                    "verdict": "losing money: do less of this"}}}}
     assert cf.score(memory=weaker, **strong)["level"] == "LOW", "strong but not conclusive: test size"
-    few = {"ideas": {"by_setup": {"defensive": {"ideas": 30, "avg_5d": -0.05, "t": -4.0, "verdict": "losing"}}}}
-    assert cf.score(memory=few, **strong)["level"] == "LOW", "under 50 ideas is still a test"
+    few = {"ideas": {"by_setup": {"defensive": {"ideas": 25, "avg_5d": -0.05, "t": -4.0, "verdict": "losing"}}}}
+    assert cf.score(memory=few, **strong)["level"] == "LOW", "under 30 deduped ideas is still a test"
     regime = {"regime_now": "down", "ideas": {"by_setup_regime": {
         "defensive|down": {"ideas": 122, "avg_5d": -0.032, "t": -6.0, "verdict": "losing"}}}}
     assert cf.score(memory=regime, **dict(strong, regime="down"))["level"] == "NO", "proven losing in today's kind of market"

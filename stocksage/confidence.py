@@ -60,7 +60,8 @@ SIZE_GUIDE = {"HIGH": "no limit beyond settled cash; may add to a winner",
 SHORT_SIDE_SETUPS = {"inverse", "defensive", "bounce", "fear"}
 MIN_GROUP = 10
 MIN_IDEAS = 20
-MIN_IDEA_DAYS = 20
+MIN_IDEA_DAYS = 20        # separate days required to ADD points, lift size, or calibrate
+MIN_LOSER_DAYS = 10       # separate days required to REFUSE/CAP losing idea groups (asymmetric safety)
 CHASE_EXEMPT = {"inverse", "defensive", "bounce", "fear", "index"}
 BRAKE_AT = -0.10          # account this far below its peak: new trades at LOW size until it recovers
 
@@ -161,21 +162,21 @@ def _losing_setup(memory: dict, setup: str, *, regime: str | None = None) -> str
     if reg:
         looks.append(((ideas.get("by_setup_regime") or {}).get(f"{setup}|{reg}"), f" in a {reg} market"))
     for g, label in looks:
-        if _clearly_behind(g, "ideas", "avg_5d", MIN_IDEAS, min_days=MIN_IDEA_DAYS):
+        if _clearly_behind(g, "ideas", "avg_5d", MIN_IDEAS, min_days=MIN_LOSER_DAYS):
             return f"your '{setup}' ideas{label}: {g['ideas']} graded, avg {g.get('avg_5d', 0):+.1%} over 5 days"
     return ""
 
 
-PROVEN_IDEAS = 50         # graded ideas before a losing setup's record is conclusive...
-PROVEN_T = -3.0           # ...and how strongly it must trail the market (t), for trades too
+PROVEN_IDEAS = 30         # deduped graded ideas before a losing setup is blocked (10+ separate days)
+PROVEN_T = -3.0           # real trades t threshold for blocking a proven loser
+PROVEN_IDEA_T = -2.0      # clustered t threshold for blocking a proven-loser idea group
 
 
 def _proven_loser(memory: dict, setup: str, *, regime: str | None = None) -> str:
-    """Why this setup must not be opened at all ("" when it may). Playbook v50 (2026-12-09):
-    after 987 graded ideas, 'defensive' trailed the market 2.2% over 5 days (164, t -7.2) and
-    'momentum' 2.4% (96, t -3.7), yet v48's LOW cap still let the trader open them. A record
-    this large and this one-sided is no longer a test: NO until it recovers. Ideas are still
-    written and graded, so the block lifts by itself."""
+    """Why this setup must not be opened at all ("" when it may). Real trades keep 10+ trades
+    and t <= -3.0. Deduplicated graded ideas require 30+ ideas over 10+ separate days with
+    clustered t <= -2.0 and avg <= -1% (lower bar to refuse risk than to add it). Ideas keep
+    being written and graded, so the block lifts by itself when the record recovers."""
     if not setup or setup == "index":
         return ""
     trades = (memory.get("by_setup") or {}).get(setup) or {}
@@ -188,8 +189,8 @@ def _proven_loser(memory: dict, setup: str, *, regime: str | None = None) -> str
         looks.append(((ideas.get("by_setup_regime") or {}).get(f"{setup}|{reg}"), f" in a {reg} market"))
     for g, label in looks:
         g = g or {}
-        if ((g.get("ideas") or 0) >= PROVEN_IDEAS and _idea_days(g) >= MIN_IDEA_DAYS
-                and (g.get("t") or 0) <= PROVEN_T and (g.get("avg_5d") or 0) <= LOSING_AVG):
+        if ((g.get("ideas") or 0) >= PROVEN_IDEAS and _idea_days(g) >= MIN_LOSER_DAYS
+                and (g.get("t") or 0) <= PROVEN_IDEA_T and (g.get("avg_5d") or 0) <= LOSING_AVG):
             return (f"your '{setup}' ideas{label}: {g['ideas']} graded, avg {g['avg_5d']:+.1%} over 5 days "
                     f"(t {g['t']:.1f})")
     return ""
@@ -241,15 +242,16 @@ def _chase(memory: dict, jump: float | None, setup: str) -> tuple[int, str, str 
     if jump < JUMP_AT:
         return 0, "", None
     g = ((memory.get("ideas") or {}).get("by_condition") or {}).get("jump") or {}
-    enough_days = _idea_days(g) >= MIN_IDEA_DAYS
-    if enough_days and str(g.get("verdict", "")).startswith("working"):
+    enough_days_add = _idea_days(g) >= MIN_IDEA_DAYS
+    enough_days_lose = _idea_days(g) >= MIN_LOSER_DAYS
+    if enough_days_add and str(g.get("verdict", "")).startswith("working"):
         return 0, (f"CHASE: up {jump:.0%} on the day, but your buy-after-a-jump ideas work ({g['ideas']} graded, "
                    f"avg {g.get('avg_5d', 0):+.1%} over 5 days): no penalty"), None
-    if enough_days and str(g.get("verdict", "")).startswith("losing"):
+    if enough_days_lose and str(g.get("verdict", "")).startswith("losing"):
         return -2, (f"CHASE: up {jump:.0%} on the day, and your buy-after-a-jump ideas lose ({g['ideas']} graded, "
                     f"avg {g.get('avg_5d', 0):+.1%} over 5 days): test size at most"), "LOW"
     n = g.get("ideas", 0)
-    if _clearly_behind(g, "ideas", "avg_5d", MIN_IDEAS, min_days=MIN_IDEA_DAYS):
+    if _clearly_behind(g, "ideas", "avg_5d", MIN_IDEAS, min_days=MIN_LOSER_DAYS):
         return -1, (f"CHASE: up {jump:.0%} on the day, and your buy-after-a-jump ideas trail the market ({n} graded, "
                     f"avg {g.get('avg_5d', 0):+.1%} over 5 days): test size at most until that record turns"), "LOW"
     return -1, (f"CHASE: up {jump:.0%} on the day; buys right after a big jump are not proven yet "
@@ -369,7 +371,7 @@ def _context_points(memory: dict, setup: str, *, regime: str | None = None) -> t
         return _idea_points(ideas, f"{setup}' in a {reg} market, '{setup}")[0], \
             f"your '{setup}' ideas in a {reg} market: {ideas['ideas']} graded, avg {ideas.get('avg_5d', 0):+.1%} " \
             f"over 5 days, {ideas['verdict']}"
-    if ideas and ideas.get("ideas", 0) >= MIN_IDEAS and _idea_days(ideas) >= MIN_IDEA_DAYS \
+    if ideas and ideas.get("ideas", 0) >= MIN_IDEAS and _idea_days(ideas) >= MIN_LOSER_DAYS \
             and (ideas.get("t") or 0) <= REGIME_LEAN_T and (ideas.get("avg_5d") or 0) < 0:
         return -1, (f"your '{setup}' ideas in a {reg} market: {ideas['ideas']} graded, "
                     f"avg {ideas.get('avg_5d', 0):+.1%} over 5 days, leaning wrong (t {ideas['t']:.1f})")

@@ -37,29 +37,64 @@ def test_item2_day_clustering_widens_se_and_enforces_20_day_gate():
     naive_t = jr.tstat([r["d5"] for r in rows])
     assert abs(t_val) < abs(naive_t)
 
-    # confidence.py must ignore idea groups with < 20 separate days even if ideas >= 50 and |t| >= 3
+    # confidence.py uses asymmetric day gates:
+    # - 20+ separate days required to ADD points, lift size, or calibrate
+    # - 10+ separate days sufficient to REFUSE (30+ ideas, t <= -2.0, avg <= -1%) or CAP (20+ ideas, avg <= -1%)
     backed = {"n": 150, "dates": 60, "edge": 0.006, "lower": 0.002, "hit_rate": 0.58, "backed": True}
     mem = {
         "regime_now": "mixed",
         "ideas": {
-            "by_setup": {"brain": {"ideas": 60, "days": 8, "avg_5d": 0.02, "t": 4.0, "verdict": "working: keep doing it"}},
+            "by_setup": {"brain": {"ideas": 60, "days": 14, "avg_5d": 0.02, "t": 4.0, "verdict": "working: keep doing it"}},
             "by_setup_regime": {
-                "brain|mixed": {"ideas": 60, "days": 8, "avg_5d": 0.02, "t": 4.0, "verdict": "working: keep doing it"},
-                "defensive|down": {"ideas": 76, "days": 13, "avg_5d": -0.028, "t": -3.1, "verdict": "losing money: do less of this"},
+                "brain|mixed": {"ideas": 60, "days": 14, "avg_5d": 0.02, "t": 4.0, "verdict": "working: keep doing it"},
+                "defensive|down": {"ideas": 76, "days": 13, "avg_5d": -0.028, "t": -2.63, "verdict": "too few days to judge"},
+                "bounce|down": {"ideas": 40, "days": 8, "avg_5d": -0.03, "t": -3.5, "verdict": "too few days to judge"},
+                "pullback|down": {"ideas": 25, "days": 12, "avg_5d": -0.015, "t": -1.6, "verdict": "too few days to judge"},
             },
             "by_condition": {
                 "calm": {"ideas": 100, "days": 15, "avg_5d": -0.02, "t": -3.0, "verdict": "losing money: do less of this"},
             },
+            "by_confidence": {
+                "HIGH": {"ideas": 40, "days": 15, "avg_5d": 0.02, "t": 4.0},
+                "LOW": {"ideas": 40, "days": 15, "avg_5d": -0.01, "t": -2.0},
+            },
         },
     }
+    # Winning group with 14 days adds nothing and cannot calibrate
     res_brain = cf.score(setup="brain", lookalike=backed, regime="mixed", confirmations=0, memory=mem, jump=0.0)
     assert not any("your 'brain' ideas" in r for r in res_brain["reasons"] if r.startswith(("+2", "-2")))
     assert not any("CALM DAY" in r for r in res_brain["reasons"])
+    assert not cf.calibration(mem)["proven"]
 
-    # Defensive in down market with only 13 days must NOT trigger proven-loser block
-    res_def = cf.score(setup="defensive", lookalike=backed, regime="down", confirmations=2, memory=mem)
-    assert res_def["level"] != "NO"
-    assert not any("SETUP RECORD" in r for r in res_def["reasons"])
+    # Losing group with 10-19 days BLOCKS a buy (even with 3 confirmations)...
+    res_def = cf.score(setup="defensive", lookalike=backed, regime="down", confirmations=3, memory=mem)
+    assert res_def["level"] == "NO"
+    assert any("proven loser" in r for r in res_def["reasons"])
+
+    # ...while exits are NEVER gated
+    res_exit = cf.score(setup="defensive", side="sell", lookalike=backed, regime="down", confirmations=0, memory=mem)
+    assert res_exit["level"] != "NO"
+
+    # Losing group under 10 days does NOT block
+    res_bnc = cf.score(setup="bounce", lookalike=backed, regime="down", confirmations=3, memory=mem)
+    assert res_bnc["level"] != "NO"
+
+    # Losing group with 12 days / 25 ideas / avg -1.5% / t -1.6 caps at LOW and applies regime-lean -1
+    res_pb = cf.score(setup="pullback", lookalike=backed, regime="down", confirmations=2, memory=mem)
+    assert res_pb["level"] == "LOW"
+    assert any(r.startswith("-1  your 'pullback' ideas in a down market") for r in res_pb["reasons"])
+
+    # Legacy memories without a `days` key still work seamlessly
+    legacy_mem = {
+        "regime_now": "down",
+        "ideas": {
+            "by_setup_regime": {
+                "defensive|down": {"ideas": 60, "avg_5d": -0.025, "t": -3.1, "verdict": "losing money: do less of this"},
+            }
+        },
+    }
+    res_legacy = cf.score(setup="defensive", lookalike=backed, regime="down", confirmations=3, memory=legacy_mem)
+    assert res_legacy["level"] == "NO"
 
 
 def test_item3_single_market_mood_definition():
