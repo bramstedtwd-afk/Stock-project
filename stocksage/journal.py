@@ -1619,11 +1619,15 @@ def ideas_recent(tags_text: str, now: datetime | None = None, hours: int = 24) -
         if now - idea["at"] > (timedelta(days=4) if waits else timedelta(hours=hours)):
             continue
         stop, target = stated_stop(note), stated_target(note)
-        if stop and target and stop < idea["price"] < target:
+        ref = entry if (waits and entry and stop and stop < entry) else idea["price"]
+        if stop and target is None and ref and stop < ref:
+            target = round(ref + 2.0 * (ref - stop), 2)
+        valid = bool(stop and target and (stop < entry < target if waits and entry else stop < idea["price"] < target))
+        if valid:
             row = {"ticker": idea["ticker"], "at": idea["at"].isoformat(timespec="minutes"),
                    "level": idea["confidence"], "setup": idea["setup"], "price": idea["price"],
                    "stop": stop, "target": target}
-            if waits and stop < entry < target:
+            if waits:
                 row["entry"] = entry
                 row["expires"] = _sessions_after(_et_date(idea["at"]), IDEA_WATCH_SESSIONS).isoformat()
             out.append(row)

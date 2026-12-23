@@ -1315,7 +1315,7 @@ def cmd_trade(args) -> int:
         qty = None
         if getattr(args, "all", False):
             lots = [o for o in (mem.get("open") or []) if str(o.get("ticker") or "").upper() == ticker]
-            qty = round(sum(float(l.get("dollars_in") or 0) / float(l.get("entry") or 1) for l in lots if l.get("entry")), 6) or None
+            qty = round(sum(float(lot.get("dollars_in") or 0) / float(lot.get("entry") or 1) for lot in lots if lot.get("entry")), 6) or None
         order = {
             "side": "sell",
             "ticker": ticker,

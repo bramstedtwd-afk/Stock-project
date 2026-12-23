@@ -823,9 +823,11 @@ toward calibration. All you do: name `stop` and `target` in every BUY
 idea's why (`[MEDIUM] stop 95 target 110, pullback to the 50-day`). Nothing
 about them is yours to manage; never trade the paper account from here.
 
-**Forecasts.** When the live wire shows a prediction-market question you
-can judge (Fed, CPI, jobs, the economy), write your chance next to the
-market's, at most a few a day and only where you have a reason:
+**Forecasts.** When the live wire or Dossier shows a prediction-market question you
+can judge (Fed, CPI, jobs, the economy), write **one `FORECAST` line on the
+10:35 AM ET (10:30-11:30 ET) housekeeping run** for the top open `pm:<slug>`
+question (if not already forecasted today), with your chance next to the
+market's and a short reason:
 
     FORECAST | UTC time | question id | my chance | market chance | the question
     RESOLVED | UTC time | question id | YES or NO
@@ -885,7 +887,8 @@ passed first, and it is the owner's decision after that.
   pre-market highs/lows, spread and liquidity. The first 30 minutes are the
   wildest, midday is often choppy, the last hour moves again.
 - **The last run before the 4:00 PM Eastern close** decides, for every open
-  trade, whether it stays overnight, and says why. Fractional positions are
+  trade, whether it stays overnight, says why, and writes one `STOP` line per
+  holding kept overnight. Fractional positions are
   stuck from 4:00 PM to 9:30 AM; whole shares can still be sold until 8:00 PM
   and from 7:00 AM.
 - No averaging down a loser; no chasing an extended run without a pullback.
@@ -1086,7 +1089,7 @@ terminal, append the lines to your Drive trading log and say so. Never create "S
 Trade Tags.txt" yourself. Times are UTC, e.g. `2026-11-04T15:10Z`.
 
     TAG | time | BUY or SELL | TICKER | SAFE or AGGRESSIVE | setup or exit word | shares filled | average fill price | [LEVEL] why
-    IDEA | time | BUY or SELL | TICKER | setup word | price now | [LEVEL] entry <price> stop <price>, why (taken or not)
+    IDEA | time | BUY or SELL | TICKER | setup word | price now | [LEVEL] entry <price> stop <price> target <price>, why (taken or not)
     DEPOSIT | time | amount (negative for a withdrawal)
     STOP | time | TICKER | new stop price | target price (optional) | why (optional)
     RUN | time | account value | settled cash | v55: one plain sentence on what this run did
@@ -1099,18 +1102,19 @@ Trade Tags.txt" yourself. Times are UTC, e.g. `2026-11-04T15:10Z`.
   A stop order filled between runs is tagged on the next run (exit `stop`).
   Buying back within 30 days of a loss sale of the same stock (the
   confidence command notes it) is a wash sale: add "wash sale" to the why.
-- **STOP** every time you move a stop or target, and once now for any
-  position with no stop on record (the trade report shows "NO STOP ON
-  RECORD"): `STOP | 2026-11-04T15:01Z | MSFT | 540 | 590 | raised after a 6 percent day`.
+- **STOP** ONLY when a stop or target changes (or is missing on record — the
+  trade report shows "NO STOP ON RECORD"), plus once on the **3:35 PM ET** run
+  for each holding kept overnight:
+  `STOP | 2026-11-04T15:01Z | MSFT | 540 | 590 | raised after a 6 percent day`.
 - **IDEA**: **at least 3 every run, required, cash or no cash** (3-10 is
   ideal; wake-up runs too). Pick the best candidates from the four screens and
   the brief, score each with the confidence command, and record each one with
   its level, taken or passed. No settled cash is never a reason to skip them:
   StockSage grades each a day and a week later against the market, per setup
-  and per regime. **Name the entry level** on a BUY idea you would take at
-  a better price than now: `[HIGH] entry 141.50 stop 137.50, breakout over
+  and per regime. **Name `entry`, `stop`, and `target`** on a BUY idea you would take at
+  a better price than now: `[HIGH] entry 141.50 stop 137.50 target 149.50, breakout over
   the base on volume` (a breakout: the level it must clear, above the price
-  now) or `[MEDIUM] entry 905 stop 890, pullback to the 21-day` (a
+  now) or `[MEDIUM] entry 905 stop 890 target 935, pullback to the 21-day` (a
   pullback: the level you would buy at, below the price now). The watcher
   wakes you when a HIGH or MEDIUM idea gets there (ENTRY, section 2a), for
   the rest of that day and the next trading day; your latest IDEA line for
@@ -1156,6 +1160,9 @@ and before the RUN line (GitHub runs these jobs hours late on its own):
 
     python -m stocksage.journal dispatch cloud-research
     python -m stocksage.journal dispatch watchdog
+
+Also write **one `FORECAST` line** for the top open `pm:<slug>` macro question
+in the Dossier (if not already forecasted today; section 6c).
 
 Each prints a short status line; on failure retry once, then mention it in the
 RUN line. Never run any other GitHub command, and never change, commit or

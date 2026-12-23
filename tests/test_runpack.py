@@ -219,7 +219,10 @@ def test_run_card_confidence_command_parses_with_real_parser_and_has_required_ru
     assert sell_ns.ticker == "WMT" and sell_ns.sell is True
 
     assert "routine-fire-payload" in text
-    assert "STOP` line for every" in text
+    assert "STOP` line ONLY when" in text
+    assert "3:35 PM ET" in text
+    assert "FORECAST` line" in text
+    assert "entry <price> stop <price> target <price>, why (taken or not)" in text
     assert "DEPOSIT | time | amount (negative for a withdrawal)" in text
     assert "python -m stocksage.journal dispatch cloud-research" in text
     assert "python -m stocksage.journal dispatch watchdog" in text

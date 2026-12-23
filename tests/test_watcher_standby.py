@@ -39,7 +39,8 @@ def test_an_unreadable_drive_keeps_the_last_answer():
 def test_taking_over_and_handing_back_are_each_said_once(monkeypatch):
     monkeypatch.setattr("stocksage.notify.topic_from_env", lambda: "topic")
     pushed: list = []
-    push = lambda url, body, headers: pushed.append(headers["Title"])
+    def push(url, body, headers):
+        pushed.append(headers["Title"])
     state: dict = {}
     silent = _reader("2026-11-23T14:40Z")
     assert watcher.standby_gate(state, MON, reader=silent, push=push)

@@ -236,6 +236,82 @@ def _group(rows: list[dict]) -> dict:
             "verdict": verdict}
 
 
+def open_trades(orders: list[dict], positions: list[dict], pattern=CLIENT_RE) -> list[dict]:
+    """Filled bracket orders whose child exit legs have not yet filled, marked to market
+    against Alpaca's open positions."""
+    by_sym = {
+        str(p.get("symbol") or "").upper(): p
+        for p in (positions or [])
+        if isinstance(p, dict) and p.get("symbol")
+    }
+    out = []
+    for o in orders or []:
+        m = pattern.match(str(o.get("client_order_id") or ""))
+        if not m or o.get("status") != "filled" or not o.get("filled_avg_price"):
+            continue
+        legs = o.get("legs") or []
+        if any(leg.get("status") == "filled" for leg in legs):
+            continue
+        sym = str(o.get("symbol") or "").upper()
+        pos = by_sym.get(sym)
+        if not pos:
+            continue
+        try:
+            entry = float(o["filled_avg_price"])
+            current = float(pos.get("current_price") or 0)
+            qty = float(o.get("filled_qty") or pos.get("qty") or 0)
+        except (TypeError, ValueError):
+            continue
+        if entry <= 0 or current <= 0:
+            continue
+        stop = None
+        for leg in legs:
+            if leg.get("stop_price"):
+                try:
+                    stop = float(leg["stop_price"])
+                except (TypeError, ValueError):
+                    pass
+        r_val = round((current - entry) / (entry - stop), 2) if (stop and stop < entry) else None
+        try:
+            pnl = round((current - entry) * qty, 2) if qty > 0 else round(float(pos.get("unrealized_pl") or 0), 2)
+        except (TypeError, ValueError):
+            pnl = 0.0
+        row = {"ticker": sym, "setup": m.group(2), "entry": entry, "current": current,
+               "stop": stop, "r": r_val, "pnl": pnl, "opened": o.get("filled_at")}
+        if pattern is ARENA_RE:
+            row["arena"] = m.group(1)
+        else:
+            row["level"] = m.group(1)
+        out.append(row)
+    return out
+
+
+def summarize_open(rows: list[dict], by_keys: tuple[str, ...] = ("level", "setup")) -> dict:
+    """Aggregate mark-to-market stats for open paper brackets."""
+    rs = [r["r"] for r in rows if r.get("r") is not None]
+    out: dict = {
+        "count": len(rows),
+        "up": sum((r.get("pnl") or 0) > 0 for r in rows),
+        "unrealized_pl": round(sum(float(r.get("pnl") or 0) for r in rows), 2),
+        "avg_r": round(sum(rs) / len(rs), 2) if rs else None,
+    }
+    for key in by_keys:
+        bucket_name = "by_confidence" if key == "level" else f"by_{key}"
+        grouped = {}
+        for val in sorted({str(r.get(key) or "") for r in rows if r.get(key)}):
+            sub = [r for r in rows if r.get(key) == val]
+            sub_rs = [r["r"] for r in sub if r.get("r") is not None]
+            grouped[val] = {
+                "count": len(sub),
+                "up": sum((r.get("pnl") or 0) > 0 for r in sub),
+                "unrealized_pl": round(sum(float(r.get("pnl") or 0) for r in sub), 2),
+                "avg_r": round(sum(sub_rs) / len(sub_rs), 2) if sub_rs else None,
+            }
+        if grouped:
+            out[bucket_name] = grouped
+    return out
+
+
 def summarize(closed: list[dict]) -> dict:
     by_level = {lvl: _group([r for r in closed if r["level"] == lvl]) for lvl in LEVELS
                 if any(r["level"] == lvl for r in closed)}
@@ -248,11 +324,34 @@ def summarize(closed: list[dict]) -> dict:
 def record(http=None) -> dict:
     """The paper record for the trade memory (journal calls this where the keys exist)."""
     account(http)
-    orders = _call("GET", "/v2/orders?status=closed&limit=500&nested=true&direction=desc", http=http)
+    orders = _call("GET", "/v2/orders?status=all&limit=500&nested=true&direction=desc", http=http)
     raw = orders if isinstance(orders, list) else []
+    try:
+        positions = _call("GET", "/v2/positions", http=http)
+    except Exception:
+        positions = []
+    pos_list = positions if isinstance(positions, list) else []
     out = summarize(trades(raw))
+    ss_open = open_trades(raw, pos_list, CLIENT_RE)
+    if ss_open:
+        out["open"] = summarize_open(ss_open, by_keys=("level", "setup"))
+    if pos_list:
+        def _pl(p):
+            try:
+                return float(p.get("unrealized_pl") or 0)
+            except (TypeError, ValueError):
+                return 0.0
+        pls = [_pl(p) for p in pos_list if isinstance(p, dict)]
+        out["positions_open"] = {
+            "count": len(pls),
+            "up": sum(v > 0 for v in pls),
+            "unrealized_pl": round(sum(pls), 2),
+        }
     arenas = summarize_arenas(arena_trades(raw))
-    if arenas.get("closed"):
+    ar_open = open_trades(raw, pos_list, ARENA_RE)
+    if ar_open:
+        arenas["open"] = summarize_open(ar_open, by_keys=("arena",))
+    if arenas.get("closed") or (arenas.get("open") or {}).get("count"):
         out["arenas"] = arenas
     return out
 
@@ -532,25 +631,76 @@ def summarize_arenas(closed: list[dict]) -> dict:
     }
 
 
+def _fmt_open_bit(o: dict | None) -> str:
+    if not o or not o.get("count"):
+        return ""
+    r_s = f", avg {o['avg_r']:+.2f}R" if o.get("avg_r") is not None else ""
+    pl = o.get("unrealized_pl")
+    pl_s = f", {pl:+,.0f} paper" if isinstance(pl, (int, float)) else ""
+    return f"{o['count']} open ({o.get('up', 0)} up{r_s}{pl_s})"
+
+
 def arena_lines(p: dict | None) -> list[str]:
-    arenas = (p or {}).get("arenas") if isinstance(p, dict) and "arenas" in p else p
-    if not arenas or not arenas.get("closed"):
+    if not isinstance(p, dict):
         return []
-    out = ["", f"PAPER ARENA (competing strategies on Alpaca paper, 0.5% risk each): {arenas['closed']} closed"]
-    for name, g in (arenas.get("by_arena") or {}).items():
-        tag = "  [PROMOTE CANDIDATE]" if g.get("promote_ready") else ""
-        out.append(f"  arena {name:<14}{g['trades']:>4} trades, won {g['won'] * 100:.0f}%, avg {g['avg_r']:+.2f}R: {g['verdict']}{tag}")
+    if "by_arena" in p:
+        arenas = p
+    elif isinstance(p.get("arenas"), dict):
+        arenas = p["arenas"]
+    else:
+        return []
+    closed = arenas.get("closed") or 0
+    open_s = arenas.get("open") or {}
+    if not closed and not open_s.get("count"):
+        return []
+    open_hdr = f", {_fmt_open_bit(open_s)}" if open_s.get("count") else ""
+    out = ["", f"PAPER ARENA (competing strategies on Alpaca paper, 0.5% risk each): {closed} closed{open_hdr}"]
+    by_ar = arenas.get("by_arena") or {}
+    open_by_ar = open_s.get("by_arena") or {}
+    for name in sorted(set(by_ar) | set(open_by_ar)):
+        g = by_ar.get(name)
+        og = open_by_ar.get(name)
+        o_txt = ""
+        if og and og.get("count"):
+            r_s = f", avg {og['avg_r']:+.2f}R" if og.get("avg_r") is not None else ""
+            o_txt = f" | open {og['count']} ({og.get('up', 0)} up{r_s})"
+        if g:
+            tag = "  [PROMOTE CANDIDATE]" if g.get("promote_ready") else ""
+            out.append(f"  arena {name:<14}{g['trades']:>4} trades, won {g['won'] * 100:.0f}%, avg {g['avg_r']:+.2f}R: {g['verdict']}{o_txt}{tag}")
+        elif o_txt:
+            out.append(f"  arena {name:<14}   0 closed{o_txt}")
     return out
 
 
 def lines(p: dict | None) -> list[str]:
-    if not p or not p.get("closed"):
+    if not isinstance(p, dict):
         return []
-    out = ["", f"PRACTICE TRADES (Alpaca paper account, each risking the same 0.5%; results in R): {p['closed']} closed"]
-    for name, groups in (("by level", p.get("by_confidence") or {}), ("by setup", p.get("by_setup") or {})):
-        for k, g in groups.items():
-            out.append(f"  {name} {k:<10}{g['trades']:>4} trades, won {g['won'] * 100:.0f}%, avg {g['avg_r']:+.2f}R: "
-                       f"{g['verdict']}")
+    closed = p.get("closed") or 0
+    open_s = p.get("open") or {}
+    pos_open = p.get("positions_open") or {}
+    if not closed and not open_s.get("count") and not pos_open.get("count"):
+        return []
+    open_hdr = f", {_fmt_open_bit(open_s)}" if open_s.get("count") else ""
+    out = ["", f"PRACTICE TRADES (Alpaca paper account, each risking the same 0.5%; results in R): {closed} closed{open_hdr}"]
+    if pos_open.get("count"):
+        pl = pos_open.get("unrealized_pl")
+        pl_s = f", {pl:+,.0f} paper" if isinstance(pl, (int, float)) else ""
+        out.append(f"  all open paper positions (mark-to-market): {pos_open['count']} ({pos_open.get('up', 0)} up{pl_s})")
+    for name, c_key, o_key in (("by level", "by_confidence", "by_confidence"), ("by setup", "by_setup", "by_setup")):
+        groups = p.get(c_key) or {}
+        ogroups = open_s.get(o_key) or {}
+        for k in sorted(set(groups) | set(ogroups)):
+            g = groups.get(k)
+            og = ogroups.get(k)
+            o_txt = ""
+            if og and og.get("count"):
+                r_s = f", avg {og['avg_r']:+.2f}R" if og.get("avg_r") is not None else ""
+                o_txt = f" | open {og['count']} ({og.get('up', 0)} up{r_s})"
+            if g:
+                out.append(f"  {name} {k:<10}{g['trades']:>4} trades, won {g['won'] * 100:.0f}%, avg {g['avg_r']:+.2f}R: "
+                           f"{g['verdict']}{o_txt}")
+            elif o_txt:
+                out.append(f"  {name} {k:<10}   0 closed{o_txt}")
     return out
 
 

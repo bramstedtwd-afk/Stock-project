@@ -292,6 +292,40 @@ def holdings(memory: dict) -> list[dict]:
     return out
 
 
+def _err_brief(exc: Exception) -> str:
+    """Short, secret-free error description naming the network cause when present."""
+    detail = getattr(exc, "reason", None) or exc.__cause__ or ""
+    text = f"{type(exc).__name__}: {detail}" if detail else f"{type(exc).__name__}: {exc}"
+    text = text.splitlines()[0].strip()
+    text = re.sub(r"Bearer\s+\S+", "Bearer [redacted]", text, flags=re.I)
+    text = re.sub(r"\?\S+", "", text)
+    return text[:90]
+
+
+def _drive_fail(state: dict | None, now: datetime | None, what: str, exc: Exception, suffix: str = "") -> None:
+    brief = _err_brief(exc)
+    log(f"could not {what} ({brief}){suffix}")
+    if state is None:
+        return
+    ts = (now or datetime.now(timezone.utc)).isoformat()
+    state.setdefault("drive_down_since", ts)
+    state["drive_err_count"] = int(state.get("drive_err_count") or 0) + 1
+    state["drive_last_err"] = brief
+
+
+def _drive_ok(state: dict | None, now: datetime | None, what: str) -> None:
+    if not state or "drive_down_since" not in state:
+        return
+    started = _when(state.get("drive_down_since"))
+    cur = now or datetime.now(timezone.utc)
+    mins = max(0, int((cur - started).total_seconds() // 60)) if started else 0
+    cnt = int(state.get("drive_err_count") or 1)
+    log(f"Drive connection recovered ({what} ok after {mins}m, {cnt} error(s))")
+    state.pop("drive_down_since", None)
+    state.pop("drive_err_count", None)
+    state.pop("drive_last_err", None)
+
+
 def read_memory(state: dict, now: datetime, reader=None) -> dict:
     """The trade memory, from Drive at most every 15 minutes, else the local copy."""
     from .journal import MEMORY_NAME, state_dir
@@ -307,8 +341,9 @@ def read_memory(state: dict, now: datetime, reader=None) -> dict:
             if raw:
                 (state_dir() / "watcher_memory.json").write_text(raw, encoding="utf-8")
                 state["memory_read"] = now.isoformat()
+                _drive_ok(state, now, "trade memory read")
         except Exception as exc:
-            log(f"could not read the trade memory from Drive ({type(exc).__name__}); using the local copy")
+            _drive_fail(state, now, "read the trade memory from Drive", exc, "; using the local copy")
     for name in ("watcher_memory.json", "trade_memory.json"):
         try:
             return json.loads((state_dir() / name).read_text(encoding="utf-8"))
@@ -359,8 +394,9 @@ def read_ranges(state: dict, now: datetime, reader=None) -> dict:
                 (state_dir() / "watcher_brief.json").write_text(raw, encoding="utf-8")
             except Exception:
                 pass
+            _drive_ok(state, now, "brief ranges read")
         except Exception as exc:
-            log(f"could not read the brief's daily ranges ({type(exc).__name__}); keeping the last ones")
+            _drive_fail(state, now, "read the brief's daily ranges", exc, "; keeping the last ones")
     return state.get("ranges") or {}
 
 
@@ -1122,7 +1158,7 @@ def _utc(now: datetime) -> str:
     return now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
 
 
-def note(line: str, post=None) -> bool:
+def note(line: str, post=None, state: dict | None = None, now: datetime | None = None) -> bool:
     """Put the watcher's activity in the trade notes file, where the owner's
     dashboard and phone report read it. Skipped in tests (post injected) and
     never fatal: the watcher keeps watching if Drive is unreachable."""
@@ -1132,9 +1168,10 @@ def note(line: str, post=None) -> bool:
         from .journal import append_note
 
         append_note(line[:600])
+        _drive_ok(state, now, "note write")
         return True
     except Exception as exc:
-        log(f"could not record the note in Drive ({type(exc).__name__})")
+        _drive_fail(state, now, "record the note in Drive", exc)
         return False
 
 
@@ -1148,7 +1185,8 @@ def heartbeat(state: dict, now: datetime, memory: dict, force: bool = False) -> 
     held = ", ".join(h["ticker"] for h in holdings(memory)) or "nothing held"
     day = now.astimezone(ET).date().isoformat()
     fires = state.get("fires_today", 0) if state.get("fires_day") == day else 0
-    ok = note(f"WATCH | {_utc(now)} | {'started, ' if force else ''}watching {held} | {fires} wake-up(s) today")
+    ok = note(f"WATCH | {_utc(now)} | {'started, ' if force else ''}watching {held} | {fires} wake-up(s) today",
+              state=state, now=now)
     # The watchdog reads these lines to know the watcher is alive: one that did not reach
     # Drive is tried again in ten minutes, not in two hours.
     state["last_heartbeat"] = (now if ok else now - HEARTBEAT + timedelta(minutes=10)).isoformat()
@@ -1168,9 +1206,10 @@ def pulse(state: dict, now: datetime, publish=None) -> bool:
 
         publish(PULSE_NAME, _utc(now))
         state["last_pulse"] = now.isoformat()
+        _drive_ok(state, now, "pulse write")
         return True
     except Exception as exc:
-        log(f"could not write the pulse to Drive ({type(exc).__name__})")
+        _drive_fail(state, now, "write the pulse to Drive", exc)
         state["last_pulse"] = (now - PULSE + timedelta(minutes=2)).isoformat()
         return False
 
@@ -1725,8 +1764,9 @@ def primary_silent(state: dict, now: datetime, reader=None) -> bool:
 
             state["primary_pulse"] = (reader(PULSE_NAME) or "").strip()
             state["primary_read"] = now.isoformat()
+            _drive_ok(state, now, "standby pulse read")
         except Exception as exc:
-            log(f"standby: could not read the main watcher's pulse ({type(exc).__name__})")
+            _drive_fail(state, now, "standby: read the main watcher's pulse", exc)
             return bool(state.get("standing_in"))
     from .journal import _ts
 
