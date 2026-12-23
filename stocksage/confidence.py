@@ -60,8 +60,22 @@ SIZE_GUIDE = {"HIGH": "no limit beyond settled cash; may add to a winner",
 SHORT_SIDE_SETUPS = {"inverse", "defensive", "bounce", "fear"}
 MIN_GROUP = 10
 MIN_IDEAS = 20
+MIN_IDEA_DAYS = 20
 CHASE_EXEMPT = {"inverse", "defensive", "bounce", "fear", "index"}
 BRAKE_AT = -0.10          # account this far below its peak: new trades at LOW size until it recovers
+
+
+def _idea_days(group: dict | None) -> int:
+    g = group or {}
+    if g.get("days") is not None:
+        return int(g["days"])
+    return int(g.get("ideas") or 0)
+
+
+def _effective_regime(regime: str | None, memory: dict | None) -> str | None:
+    raw = regime if (regime or "").strip() else (memory or {}).get("regime_now")
+    val = str(raw or "").strip().lower()
+    return val or None
 
 
 def _adj(group: dict) -> float:
@@ -101,10 +115,13 @@ def _record_points(group: dict | None, label: str) -> tuple[int, str]:
 def _idea_points(group: dict | None, setup: str) -> tuple[int, str]:
     """Graded ideas (trades considered, taken or not) are cheaper evidence than real
     trades: they count only when the setup has no 10-trade record. A setup whose ideas
-    have WORKED (a decided verdict) earns as much as a working trade record (playbook
-    v48: 'brain' ideas were right 88% of the time while the trader's own setups lost)."""
+    have WORKED (a decided verdict across MIN_IDEA_DAYS separate days) earns as much as
+    a working trade record."""
     if not group or group.get("ideas", 0) < MIN_IDEAS:
         return 0, f"your '{setup}' ideas: {(group or {}).get('ideas', 0)} graded, too few to count"
+    if _idea_days(group) < MIN_IDEA_DAYS:
+        return 0, (f"your '{setup}' ideas: {group.get('ideas', 0)} graded over {_idea_days(group)} day(s), "
+                   f"need {MIN_IDEA_DAYS} separate days to count")
     v = group.get("verdict", "")
     desc = f"your '{setup}' ideas: {group['ideas']} graded, avg {group.get('avg_5d', 0):+.1%} over 5 days, {v}"
     if v.startswith("working"):
@@ -117,8 +134,10 @@ def _idea_points(group: dict | None, setup: str) -> tuple[int, str]:
 LOSING_AVG = -0.01        # graded ideas this far behind the market on average (20+ of them) = a losing record
 
 
-def _clearly_behind(group: dict | None, n_key: str, avg_key: str, need: int) -> bool:
+def _clearly_behind(group: dict | None, n_key: str, avg_key: str, need: int, *, min_days: int = 0) -> bool:
     g = group or {}
+    if min_days and _idea_days(g) < min_days:
+        return False
     if str(g.get("verdict", "")).startswith("losing"):
         return g.get(n_key, 0) >= need
     avg = g.get(avg_key)
@@ -126,7 +145,7 @@ def _clearly_behind(group: dict | None, n_key: str, avg_key: str, need: int) -> 
         and not str(g.get("verdict", "")).startswith("working")
 
 
-def _losing_setup(memory: dict, setup: str) -> str:
+def _losing_setup(memory: dict, setup: str, *, regime: str | None = None) -> str:
     """Why this setup's own record caps a buy at LOW ("" when it does not). Playbook v48:
     momentum ideas lost 2.3% vs the market over 79 graded; a high score from other
     evidence must not put full size behind a setup the record says loses. The cap lifts
@@ -137,12 +156,12 @@ def _losing_setup(memory: dict, setup: str) -> str:
     if _clearly_behind(trades, "trades", "avg_adj", MIN_GROUP):
         return f"your '{setup}' trades: {trades['trades']} closed, avg {_adj(trades):+.1%} vs the market"
     ideas = memory.get("ideas") or {}
-    reg = memory.get("regime_now")
+    reg = _effective_regime(regime, memory)
     looks = [((ideas.get("by_setup") or {}).get(setup), "")]
     if reg:
         looks.append(((ideas.get("by_setup_regime") or {}).get(f"{setup}|{reg}"), f" in a {reg} market"))
     for g, label in looks:
-        if _clearly_behind(g, "ideas", "avg_5d", MIN_IDEAS):
+        if _clearly_behind(g, "ideas", "avg_5d", MIN_IDEAS, min_days=MIN_IDEA_DAYS):
             return f"your '{setup}' ideas{label}: {g['ideas']} graded, avg {g.get('avg_5d', 0):+.1%} over 5 days"
     return ""
 
@@ -151,7 +170,7 @@ PROVEN_IDEAS = 50         # graded ideas before a losing setup's record is concl
 PROVEN_T = -3.0           # ...and how strongly it must trail the market (t), for trades too
 
 
-def _proven_loser(memory: dict, setup: str) -> str:
+def _proven_loser(memory: dict, setup: str, *, regime: str | None = None) -> str:
     """Why this setup must not be opened at all ("" when it may). Playbook v50 (2026-12-09):
     after 987 graded ideas, 'defensive' trailed the market 2.2% over 5 days (164, t -7.2) and
     'momentum' 2.4% (96, t -3.7), yet v48's LOW cap still let the trader open them. A record
@@ -163,14 +182,14 @@ def _proven_loser(memory: dict, setup: str) -> str:
     if (trades.get("trades") or 0) >= MIN_GROUP and (trades.get("t") or 0) <= PROVEN_T and _adj(trades) < 0:
         return f"your '{setup}' trades: {trades['trades']} closed, avg {_adj(trades):+.1%} vs the market (t {trades['t']:.1f})"
     ideas = memory.get("ideas") or {}
-    reg = memory.get("regime_now")
+    reg = _effective_regime(regime, memory)
     looks = [((ideas.get("by_setup") or {}).get(setup), "")]
     if reg:
         looks.append(((ideas.get("by_setup_regime") or {}).get(f"{setup}|{reg}"), f" in a {reg} market"))
     for g, label in looks:
         g = g or {}
-        if ((g.get("ideas") or 0) >= PROVEN_IDEAS and (g.get("t") or 0) <= PROVEN_T
-                and (g.get("avg_5d") or 0) <= LOSING_AVG):
+        if ((g.get("ideas") or 0) >= PROVEN_IDEAS and _idea_days(g) >= MIN_IDEA_DAYS
+                and (g.get("t") or 0) <= PROVEN_T and (g.get("avg_5d") or 0) <= LOSING_AVG):
             return (f"your '{setup}' ideas{label}: {g['ideas']} graded, avg {g['avg_5d']:+.1%} over 5 days "
                     f"(t {g['t']:.1f})")
     return ""
@@ -222,14 +241,15 @@ def _chase(memory: dict, jump: float | None, setup: str) -> tuple[int, str, str 
     if jump < JUMP_AT:
         return 0, "", None
     g = ((memory.get("ideas") or {}).get("by_condition") or {}).get("jump") or {}
-    if str(g.get("verdict", "")).startswith("working"):
+    enough_days = _idea_days(g) >= MIN_IDEA_DAYS
+    if enough_days and str(g.get("verdict", "")).startswith("working"):
         return 0, (f"CHASE: up {jump:.0%} on the day, but your buy-after-a-jump ideas work ({g['ideas']} graded, "
                    f"avg {g.get('avg_5d', 0):+.1%} over 5 days): no penalty"), None
-    if str(g.get("verdict", "")).startswith("losing"):
+    if enough_days and str(g.get("verdict", "")).startswith("losing"):
         return -2, (f"CHASE: up {jump:.0%} on the day, and your buy-after-a-jump ideas lose ({g['ideas']} graded, "
                     f"avg {g.get('avg_5d', 0):+.1%} over 5 days): test size at most"), "LOW"
     n = g.get("ideas", 0)
-    if _clearly_behind(g, "ideas", "avg_5d", MIN_IDEAS):
+    if _clearly_behind(g, "ideas", "avg_5d", MIN_IDEAS, min_days=MIN_IDEA_DAYS):
         return -1, (f"CHASE: up {jump:.0%} on the day, and your buy-after-a-jump ideas trail the market ({n} graded, "
                     f"avg {g.get('avg_5d', 0):+.1%} over 5 days): test size at most until that record turns"), "LOW"
     return -1, (f"CHASE: up {jump:.0%} on the day; buys right after a big jump are not proven yet "
@@ -249,13 +269,15 @@ def _condition_points(memory: dict, jump: float | None, setup: str, confirmation
         n = g.get("ideas") or 0
         avg = g.get("avg_5d") or 0
         t_val = g.get("t") or 0
-        if n >= MIN_IDEAS and (str(g.get("verdict", "")).startswith("working") or (avg >= 0.015 and t_val >= 2.0)):
+        if n >= MIN_IDEAS and _idea_days(g) >= MIN_IDEA_DAYS and (
+            str(g.get("verdict", "")).startswith("working") or (avg >= 0.015 and t_val >= 2.0)
+        ):
             return 1, (f"DROP: down {-j:.0%} today, and your buy-after-a-5%-drop ideas lean right "
                        f"({n} graded, avg {avg:+.1%} over 5 days)")
     elif abs(j) < JUMP_AT and confirmations == 0:
         g = conds.get("calm") or {}
         n = g.get("ideas") or 0
-        if str(g.get("verdict", "")).startswith("losing") and n >= MIN_IDEAS:
+        if str(g.get("verdict", "")).startswith("losing") and n >= MIN_IDEAS and _idea_days(g) >= MIN_IDEA_DAYS:
             return -1, (f"CALM DAY: flat day with 0 live confirmations, and your calm-day buy ideas lose "
                         f"({n} graded, avg {g.get('avg_5d', 0):+.1%} over 5 days): wait for a catalyst or dip")
     return 0, ""
@@ -298,7 +320,10 @@ def calibration(memory: dict | None) -> dict:
         row = {"high": nh, "low": nl, "gap_t": gap_t, "said": f"{fmt.format(ah)} vs {fmt.format(al)}"
                if ah is not None and al is not None else ""}
         out["sources"][kind] = row
-        if nh >= CALIBRATE_N and nl >= CALIBRATE_N and gap_t is not None and gap_t >= CALIBRATE_T and ah > 0:
+        days_ok = True if kind != "ideas" else (
+            _idea_days(groups.get("HIGH")) >= MIN_IDEA_DAYS and _idea_days(groups.get("LOW")) >= MIN_IDEA_DAYS
+        )
+        if nh >= CALIBRATE_N and nl >= CALIBRATE_N and days_ok and gap_t is not None and gap_t >= CALIBRATE_T and ah > 0:
             if best is None or gap_t > best[1]["gap_t"]:
                 best = (kind, row)
     if best:
@@ -324,12 +349,12 @@ def _decided(group: dict | None) -> bool:
 REGIME_LEAN_T = -1.5      # in this market regime, 20+ ideas or 10+ trades this far behind cannot inherit an overall working bonus
 
 
-def _context_points(memory: dict, setup: str) -> tuple[int | None, str]:
-    """This setup in THIS kind of market (the memory's regime today): the trades'
-    verdict first, then the graded ideas', each once decided — or clearly leaning
-    wrong (`REGIME_LEAN_T`), so a setup like `brain` that works overall never gets
-    a +2 tailwind in a down market where it is losing."""
-    reg = memory.get("regime_now")
+def _context_points(memory: dict, setup: str, *, regime: str | None = None) -> tuple[int | None, str]:
+    """This setup in THIS kind of market (the single effective regime): the trades'
+    verdict first, then the graded ideas', each once decided across MIN_IDEA_DAYS separate
+    days — or clearly leaning wrong (`REGIME_LEAN_T`), so a setup like `brain` that works
+    overall never gets a +2 tailwind in a down market where it is losing."""
+    reg = _effective_regime(regime, memory)
     if not reg:
         return None, ""
     key = f"{setup}|{reg}"
@@ -340,12 +365,12 @@ def _context_points(memory: dict, setup: str) -> tuple[int | None, str]:
         return -1, (f"your '{setup}' trades in a {reg} market: {group['trades']} closed, "
                     f"avg {_adj(group):+.1%} vs the market, leaning wrong (t {group['t']:.1f})")
     ideas = ((memory.get("ideas") or {}).get("by_setup_regime") or {}).get(key)
-    if _decided(ideas):
+    if _decided(ideas) and _idea_days(ideas) >= MIN_IDEA_DAYS:
         return _idea_points(ideas, f"{setup}' in a {reg} market, '{setup}")[0], \
             f"your '{setup}' ideas in a {reg} market: {ideas['ideas']} graded, avg {ideas.get('avg_5d', 0):+.1%} " \
             f"over 5 days, {ideas['verdict']}"
-    if ideas and ideas.get("ideas", 0) >= MIN_IDEAS and (ideas.get("t") or 0) <= REGIME_LEAN_T \
-            and (ideas.get("avg_5d") or 0) < 0:
+    if ideas and ideas.get("ideas", 0) >= MIN_IDEAS and _idea_days(ideas) >= MIN_IDEA_DAYS \
+            and (ideas.get("t") or 0) <= REGIME_LEAN_T and (ideas.get("avg_5d") or 0) < 0:
         return -1, (f"your '{setup}' ideas in a {reg} market: {ideas['ideas']} graded, "
                     f"avg {ideas.get('avg_5d', 0):+.1%} over 5 days, leaning wrong (t {ideas['t']:.1f})")
     return None, ""
@@ -369,8 +394,9 @@ def score(*, side: str = "buy", setup: str = "", asset: str = "stocks", play: st
     if asset == "stocks":
         parts.append(_lookalike_points(lookalike))
     memory = memory or {}
+    eff_regime = _effective_regime(regime, memory)
     setup_group = (memory.get("by_setup") or {}).get(setup)
-    pts, why = _context_points(memory, setup)
+    pts, why = _context_points(memory, setup, regime=eff_regime)
     if pts is None:
         pts, why = _record_points(setup_group, f"'{setup}' trades")
     if pts == 0 and (setup_group or {}).get("trades", 0) < MIN_GROUP:
@@ -392,7 +418,7 @@ def score(*, side: str = "buy", setup: str = "", asset: str = "stocks", play: st
                 parts.append((1, "bitcoin in an uptrend") if up else (-2, "bitcoin below its 50-day average")
                              if up is False else (0, "bitcoin trend unknown"))
         elif setup not in SHORT_SIDE_SETUPS:
-            r = (regime or "").lower()
+            r = eff_regime or ""
             parts.append((1, "market regime up") if r == "up" else (-1, "market regime down") if r == "down"
                          else (0, f"market regime {r or 'unknown'}"))
     c = max(0, min(int(confirmations or 0), 3))
@@ -411,8 +437,8 @@ def score(*, side: str = "buy", setup: str = "", asset: str = "stocks", play: st
     if cap and order.index(level) > order.index(cap):
         level = cap
     reasons = [f"{p:+d}  {w}" for p, w in parts]
-    proven = _proven_loser(memory, setup) if side == "buy" else ""
-    behind = "" if proven else (_losing_setup(memory, setup) if side == "buy" else "")
+    proven = _proven_loser(memory, setup, regime=eff_regime) if side == "buy" else ""
+    behind = "" if proven else (_losing_setup(memory, setup, regime=eff_regime) if side == "buy" else "")
     if proven:
         level = "NO"
         reasons.append(f"SETUP RECORD: {proven}: a proven loser, do not open; write the IDEA so it keeps being "

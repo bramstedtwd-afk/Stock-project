@@ -663,7 +663,8 @@ def confidence(overall: dict, market: dict | None = None) -> dict:
 
 
 IDEA_HORIZONS = (1, 5)          # trading days after the idea
-MIN_IDEAS = 20                  # an idea group speaks only with this many graded
+MIN_IDEAS = 20                  # an idea group speaks only with this many graded...
+MIN_IDEA_DAYS = 20              # ...spread across at least this many separate trading days
 
 
 NOT_AN_IDEA = re.compile(r"not a real idea|\btest (check|only|line|run)\b|--help|\bdup(licate)? check\b|"
@@ -771,9 +772,57 @@ def idea_condition(move: float) -> str:
     return "jump" if move >= JUMP_AT else "drop" if move <= -JUMP_AT else "calm"
 
 
+def clustered_tstat(rows: list[dict], value_key: str = "d5", day_key: str = "day",
+                    max_lag: int = 4, overlap_days: int = 7) -> tuple[int, float | None]:
+    """Day-clustered, overlap-corrected (Bartlett HAC) t-statistic for multi-day returns.
+
+    Groups rows by trading day so simultaneous ideas share one cluster, and adds lagged
+    cross-day covariance up to `max_lag` days (within `overlap_days` calendar days) for
+    overlapping 5-day return windows. Uses max(cluster_var, hac_var) so overlap can only
+    widen standard errors. Returns (separate_days, t_stat)."""
+    from collections import defaultdict
+    from datetime import date as _date
+
+    by_day: dict[_date, list[float]] = defaultdict(list)
+    for r in rows:
+        raw_d = r.get(day_key)
+        if not raw_d:
+            continue
+        d = raw_d if isinstance(raw_d, _date) else _date.fromisoformat(str(raw_d)[:10])
+        v = r.get(value_key)
+        if v is None or not math.isfinite(float(v)):
+            continue
+        by_day[d].append(float(v))
+    days = sorted(by_day)
+    n_days = len(days)
+    vals = [v for d in days for v in by_day[d]]
+    n = len(vals)
+    if n_days < 2 or n < 2:
+        return n_days, None
+    mu = sum(vals) / n
+    u = [sum(v - mu for v in by_day[d]) for d in days]
+    scale = (n_days / (n_days - 1)) / (n * n)
+    v0 = scale * sum(x * x for x in u)
+    v_hac = v0
+    for lag in range(1, min(max_lag + 1, n_days)):
+        w = 1.0 - lag / (max_lag + 1)
+        cov = 0.0
+        for i in range(n_days - lag):
+            if (days[i + lag] - days[i]).days <= overlap_days:
+                cov += u[i] * u[i + lag]
+        v_hac += scale * 2.0 * w * cov
+    var = max(v0, v_hac)
+    if var <= 0:
+        return n_days, 0.0
+    return n_days, round(mu / math.sqrt(var), 2)
+
+
 def grade_ideas(ideas: list[dict], history, spy=None, now: datetime | None = None) -> dict:
     """Each idea's move over 1 and 5 trading days from its stated price, in the idea's
-    direction and (for stocks) against SPY. `history(ticker)` returns daily closes."""
+    direction and (for stocks) against SPY. Deduplicates to one idea per
+    (ticker, side, setup, ET day) so hourly repeats do not inflate sample size, and
+    grades groups using day-clustered overlap-corrected t-stats requiring MIN_IDEA_DAYS
+    separate trading days. `history(ticker)` returns daily closes."""
     import pandas as pd
 
     import numpy as np
@@ -781,39 +830,55 @@ def grade_ideas(ideas: list[dict], history, spy=None, now: datetime | None = Non
     now = now or datetime.now(timezone.utc)
     graded, cache = [], {}
     spy_idx = spy_vals = None
-    spy_arr = _spy_arrays(spy)
     if spy is not None and len(spy):
-        spy_idx, spy_vals = spy.index.values, spy.to_numpy(dtype=float)
-    for idea in ideas:
+        if hasattr(spy, "dropna"):
+            spy = spy.dropna()
+        if len(spy):
+            spy_idx, spy_vals = spy.index.values, spy.to_numpy(dtype=float)
+    spy_arr = _spy_arrays(spy)
+    seen_ideas: set[tuple] = set()
+    for idea in sorted(ideas, key=lambda x: x["at"]):
         t = idea["ticker"]
+        et_d = _et_date(idea["at"])
+        dedup_key = (t, idea["side"], idea["setup"], et_d)
+        if dedup_key in seen_ideas:
+            continue
+        seen_ideas.add(dedup_key)
         if t not in cache:
             try:
                 got = history(t)
+                if got is not None and hasattr(got, "dropna"):
+                    got = got.dropna()
                 cache[t] = None if got is None or len(got) == 0 else (got.index.values, got.to_numpy(dtype=float))
             except Exception:
                 cache[t] = None
         if cache[t] is None:
             continue
         idx, vals = cache[t]
-        day = pd.Timestamp(_et_date(idea["at"])).to_datetime64()
+        day = pd.Timestamp(et_d).to_datetime64()
         first_after = int(np.searchsorted(idx, day, side="right"))      # first close strictly after the idea's day
         row = {"ticker": t, "setup": idea["setup"], "confidence": idea["confidence"], "side": idea["side"],
+               "day": et_d.isoformat(),
                "setup_regime": f"{idea['setup']}|{regime_before(spy_arr, idea['at'])}" if spy_arr else None,
                "condition": None}
         prev = int(np.searchsorted(idx, day, side="left")) - 1           # the last close before the idea's day
-        if idea["side"] == "buy" and prev >= 0 and vals[prev] > 0:
+        if idea["side"] == "buy" and prev >= 0 and math.isfinite(float(vals[prev])) and vals[prev] > 0:
             row["condition"] = idea_condition(idea["price"] / float(vals[prev]) - 1)
         sign = 1 if idea["side"] == "buy" else -1
         for h in IDEA_HORIZONS:
             if len(vals) - first_after < h:
                 break
             ret = float(vals[first_after + h - 1] / idea["price"] - 1)
-            bench = None
+            if not math.isfinite(ret):
+                break
+            bench = 0.0
             if spy_idx is not None and not is_noted(t):
                 cut = int(np.searchsorted(spy_idx, day, side="right"))
                 if cut > 0 and len(spy_vals) - cut >= h:
-                    bench = float(spy_vals[cut + h - 1] / spy_vals[cut - 1] - 1)
-            row[f"d{h}"] = round(sign * (ret - (bench or 0.0)), 4)
+                    b = float(spy_vals[cut + h - 1] / spy_vals[cut - 1] - 1)
+                    if math.isfinite(b):
+                        bench = b
+            row[f"d{h}"] = round(sign * (ret - bench), 4)
         if "d1" in row:
             graded.append(row)
 
@@ -823,10 +888,20 @@ def grade_ideas(ideas: list[dict], history, spy=None, now: datetime | None = Non
             rows = [g for g in graded if g[key] == k and "d5" in g]
             if rows:
                 vals = [r["d5"] for r in rows]
-                out[k] = {"ideas": len(rows), "avg_5d": round(sum(vals) / len(vals), 4), "t": tstat(vals),
-                          "right": round(sum(v > 0 for v in vals) / len(vals), 2),
-                          "verdict": verdict(vals) if len(vals) >= MIN_IDEAS else
-                          f"too few to judge ({len(vals)} of {MIN_IDEAS} ideas)"}
+                n_days, t_val = clustered_tstat(rows)
+                if len(rows) < MIN_IDEAS:
+                    v_str = f"too few to judge ({len(rows)} of {MIN_IDEAS} ideas)"
+                elif n_days < MIN_IDEA_DAYS:
+                    v_str = f"too few days to judge ({n_days} of {MIN_IDEA_DAYS} days, {len(rows)} ideas)"
+                elif t_val is not None and t_val >= VERDICT_T:
+                    v_str = "working: keep doing it"
+                elif t_val is not None and t_val <= -VERDICT_T:
+                    v_str = "losing money: do less of this"
+                else:
+                    v_str = "no clear edge yet"
+                out[k] = {"ideas": len(rows), "days": n_days, "avg_5d": round(sum(vals) / len(vals), 4),
+                          "t": t_val, "right": round(sum(v > 0 for v in vals) / len(vals), 2),
+                          "verdict": v_str}
         return out
 
     day1 = [g["d1"] for g in graded]

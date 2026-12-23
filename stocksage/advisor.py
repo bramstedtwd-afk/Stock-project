@@ -579,32 +579,26 @@ MACRO_TREND_SYMBOLS = {
 
 
 def market_regime(indexes: dict, sectors: dict) -> dict:
-    """Up, down or mixed, from the S&P 500's trend, its last week, the fear gauge
-    and how many sectors rose. A description of the tape at the last close, not a
-    forecast: StockSage's timing tests found no trend rule that beat holding."""
+    """Up, down or mixed, using the exact same SPY rule as `journal.regime_of_closes`:
+    up (above its 50-day average and up 0.5%+ in 5 days), down (below it and down 1%+),
+    else mixed. VIX and sector breadth remain listed as context in `reasons`."""
     spy, vix = indexes.get("SPY") or {}, indexes.get("^VIX") or {}
     if not spy:
         return {}
     vs50, d5 = spy.get("vs_50d"), spy.get("d5") or 0.0
     vix_last, vix_d5 = vix.get("last"), vix.get("d5") or 0.0
     up_sectors = sum(1 for m in sectors.values() if (m.get("d5") or 0) > 0)
-    reasons, down, up = [], 0, 0
+    reasons = []
     if vs50 is not None:
-        (reasons.append(f"S&P 500 {abs(vs50):.1%} {'below' if vs50 < 0 else 'above'} its 50-day average"))
-        down += vs50 < 0
-        up += vs50 > 0
+        reasons.append(f"S&P 500 {abs(vs50):.1%} {'below' if vs50 < 0 else 'above'} its 50-day average")
     reasons.append(f"S&P 500 {d5:+.1%} over 5 days")
-    down += d5 < -0.01
-    up += d5 > 0.005
     if vix_last is not None:
         reasons.append(f"VIX {vix_last:.1f} ({vix_d5:+.0%} over 5 days)")
-        down += vix_last >= 20 or vix_d5 >= 0.15
-        up += vix_last < 18 and vix_d5 <= 0
     if sectors:
         reasons.append(f"{up_sectors} of {len(sectors)} sectors up over 5 days")
-        down += up_sectors <= len(sectors) // 3
-        up += up_sectors >= 2 * len(sectors) // 3
-    label = "down" if down >= 3 else "up" if up >= 3 else "mixed"
+    is_down = vs50 is not None and vs50 < 0 and d5 < -0.01
+    is_up = vs50 is not None and vs50 > 0 and d5 > 0.005
+    label = "down" if is_down else "up" if is_up else "mixed"
     return {"label": label, "reasons": reasons, "sectors_up_5d": up_sectors,
             "note": "the tape at the last close, not a forecast"}
 

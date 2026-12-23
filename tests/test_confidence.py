@@ -150,7 +150,7 @@ def test_a_setup_whose_record_trails_the_market_is_test_size_until_it_recovers()
     assert r["level"] == "LOW" and any("SETUP RECORD" in x for x in r["reasons"])
     in_regime = {"regime_now": "mixed", "ideas": {"by_setup_regime": {
         "momentum|mixed": {"ideas": 43, "avg_5d": -0.028, "verdict": "no clear edge yet"}}}}
-    assert cf.score(memory=in_regime, **strong)["level"] == "LOW", "behind in today's kind of market"
+    assert cf.score(memory=in_regime, **dict(strong, regime="mixed"))["level"] == "LOW", "behind in today's kind of market"
     flat = {"ideas": {"by_setup": {"momentum": {"ideas": 105, "avg_5d": -0.004, "verdict": "no clear edge yet"}}}}
     assert cf.score(memory=flat, **strong)["level"] == "HIGH", "a flat record is not a losing one"
     few = {"ideas": {"by_setup": {"momentum": {"ideas": 8, "avg_5d": -0.05, "verdict": "too few"}}}}
@@ -184,7 +184,7 @@ def test_a_proven_losing_setup_is_not_opened_at_all():
     assert cf.score(memory=few, **strong)["level"] == "LOW", "under 50 ideas is still a test"
     regime = {"regime_now": "down", "ideas": {"by_setup_regime": {
         "defensive|down": {"ideas": 122, "avg_5d": -0.032, "t": -6.0, "verdict": "losing"}}}}
-    assert cf.score(memory=regime, **strong)["level"] == "NO", "proven losing in today's kind of market"
+    assert cf.score(memory=regime, **dict(strong, regime="down"))["level"] == "NO", "proven losing in today's kind of market"
     trades = {"by_setup": {"defensive": {"trades": 12, "avg_adj": -0.03, "t": -3.4, "verdict": "losing"}}}
     assert cf.score(memory=trades, **strong)["level"] == "NO"
     assert cf.score(memory=proven, **dict(strong, side="sell"))["level"] != "NO", "exits are never gated"
