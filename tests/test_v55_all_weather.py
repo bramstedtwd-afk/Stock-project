@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import re
 from pathlib import Path
 
 from stocksage import advisor, confidence, paper, runpack, scout
@@ -126,10 +127,11 @@ def test_confidence_condition_points_calm_penalty_and_drop_credit():
 def test_playbook_v55_header_and_run_pack_surface():
     routine = Path(__file__).resolve().parent.parent / "ROUTINE.md"
     head = routine.read_text(encoding="utf-8").splitlines()[0]
-    assert "(v55," in head
+    version = re.search(r"\(v(\d+),", head).group(1)
+    assert int(version) >= 55
 
     txt = runpack.build_run_pack({"market": {"regime": {"label": "mixed"}}}, {})
     assert len(txt.encode("utf-8")) <= runpack.MAX_BYTES
-    assert "# StockSage Run Pack (v55)" in txt
-    assert "v55:" in txt
+    assert f"# StockSage Run Pack (v{version})" in txt
+    assert f"v{version}:" in txt
     assert "Dossier catalysts" in txt

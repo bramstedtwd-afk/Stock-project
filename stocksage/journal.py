@@ -817,6 +817,47 @@ def clustered_tstat(rows: list[dict], value_key: str = "d5", day_key: str = "day
     return n_days, round(mu / math.sqrt(var), 2)
 
 
+IDEA_GRADES_VERSION = 2       # 2 = one idea per ticker/side/setup/day, errors grouped by day (2026-12-22)
+IDEA_COVERAGE = 0.80          # share of the gradeable ideas a first grading under new rules must reach
+
+
+def _finite(v) -> bool:
+    return isinstance(v, (int, float)) and math.isfinite(v)
+
+
+def clean_idea_grades(grades: dict | None) -> dict:
+    """The grades without any group or row holding a number that is not one. One missing
+    price once turned seven setups' averages into NaN (2026-12-23) and they were scored as
+    if they had no record at all; a dropped group says the same thing honestly."""
+    out = dict(grades or {})
+    for key in ("by_setup", "by_confidence", "by_condition", "by_setup_regime"):
+        if key in out:
+            out[key] = {k: g for k, g in (out[key] or {}).items()
+                        if _finite(g.get("avg_5d")) and (g.get("t") is None or _finite(g["t"]))}
+    day1 = out.get("day1") or {}
+    if day1.get("avg") is not None and not _finite(day1["avg"]):
+        out["day1"] = {"ideas": 0, "avg": None, "right": None}
+    if "recent" in out:
+        out["recent"] = [r for r in out["recent"] or []
+                         if all(r.get(h) is None or _finite(r[h]) for h in ("d1", "d5"))]
+    return out
+
+
+def choose_idea_grades(graded: dict, carried: dict) -> dict:
+    """The fresh grades or the last ones. A price outage grades few ideas and must not wipe a
+    good record, so the bigger count wins, but only between grades counted the SAME way: the
+    old rules counted hourly repeats (1,239), the new ones cannot (about 850), so comparing the
+    two kept the old, damaged record forever. A record made under older rules, or holding a
+    number that is not one, gives way to a fresh one that reached most of the ideas."""
+    fresh, kept = clean_idea_grades(graded), clean_idea_grades(carried)
+    n, have = fresh.get("graded", 0), kept.get("graded", 0)
+    if not have:
+        return fresh
+    if fresh.get("version") == kept.get("version") and kept == carried:
+        return fresh if n >= have else kept
+    return fresh if n and n >= IDEA_COVERAGE * (fresh.get("due") or n) else kept
+
+
 def grade_ideas(ideas: list[dict], history, spy=None, now: datetime | None = None) -> dict:
     """Each idea's move over 1 and 5 trading days from its stated price, in the idea's
     direction and (for stocks) against SPY. Deduplicates to one idea per
@@ -837,6 +878,7 @@ def grade_ideas(ideas: list[dict], history, spy=None, now: datetime | None = Non
             spy_idx, spy_vals = spy.index.values, spy.to_numpy(dtype=float)
     spy_arr = _spy_arrays(spy)
     seen_ideas: set[tuple] = set()
+    due, due_before = 0, _et_date(now) - timedelta(days=4)      # surely one close later, holidays included
     for idea in sorted(ideas, key=lambda x: x["at"]):
         t = idea["ticker"]
         et_d = _et_date(idea["at"])
@@ -844,6 +886,7 @@ def grade_ideas(ideas: list[dict], history, spy=None, now: datetime | None = Non
         if dedup_key in seen_ideas:
             continue
         seen_ideas.add(dedup_key)
+        due += et_d < due_before
         if t not in cache:
             try:
                 got = history(t)
@@ -907,7 +950,8 @@ def grade_ideas(ideas: list[dict], history, spy=None, now: datetime | None = Non
     day1 = [g["d1"] for g in graded]
     conditions = group("condition")
     conditions.pop(None, None)
-    return {"graded": len(graded), "by_setup": group("setup"), "by_confidence": group("confidence"),
+    return {"version": IDEA_GRADES_VERSION, "due": due,
+            "graded": len(graded), "by_setup": group("setup"), "by_confidence": group("confidence"),
             "by_condition": conditions,
             "by_setup_regime": group("setup_regime") if spy is not None else {},
             "day1": {"ideas": len(day1), "avg": round(sum(day1) / len(day1), 4) if day1 else None,
@@ -1582,7 +1626,7 @@ def _with_ideas(summary: dict, engine, tags_text: str, previous: dict | None = N
         summary["ideas"] = empty
         return summary
     if engine is None:
-        summary["ideas"] = carried
+        summary["ideas"] = clean_idea_grades(carried)
         return summary
 
     def closes(t):
@@ -1594,7 +1638,7 @@ def _with_ideas(summary: dict, engine, tags_text: str, previous: dict | None = N
     except Exception as exc:
         log.warning("ideas not graded: %s", exc)
         graded = empty
-    summary["ideas"] = graded if graded.get("graded", 0) >= carried.get("graded", 0) else carried
+    summary["ideas"] = choose_idea_grades(graded, carried)
     return summary
 
 
@@ -1792,12 +1836,28 @@ def _refresh_run_pack(summary: dict, upload: bool) -> None:
         publish_text(runpack.RUNPACK_NAME, text)
 
 
+def _json_safe(obj, bad: list | None = None, path: str = ""):
+    """`obj` with every NaN or infinity as None (strict JSON has neither); `bad` collects where."""
+    if isinstance(obj, float) and not math.isfinite(obj):
+        if bad is not None:
+            bad.append(path or "/")
+        return None
+    if isinstance(obj, dict):
+        return {k: _json_safe(v, bad, f"{path}/{k}") for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_json_safe(v, bad, f"{path}/{i}") for i, v in enumerate(obj)]
+    return obj
+
+
 def _save_and_publish(summary: dict, upload: bool) -> None:
     try:
         summary["wisdom"] = wisdom(summary)
     except Exception as exc:               # a summary of the record never blocks the record
         log.warning("wisdom not built: %s", exc)
-    text, report = json.dumps(summary, indent=1), render_text(summary)
+    bad: list[str] = []
+    text, report = json.dumps(_json_safe(summary, bad), indent=1), render_text(summary)
+    if bad:
+        log.warning("the trade memory held %d number(s) that are not numbers, saved as empty: %s", len(bad), bad[:5])
     try:
         folder = state_dir()
         folder.mkdir(parents=True, exist_ok=True)

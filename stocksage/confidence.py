@@ -11,7 +11,9 @@ each counted only when there is enough of it:
      bound clears zero.
   2. The trader's own record on this kind of trade: same setup, same play,
      same asset class, once a group has 10+ closed trades (journal.py).
-  3. The market agrees: the tape's regime for stocks, bitcoin's trend for crypto.
+  3. The market agrees: bitcoin's trend for crypto. For stocks the mood (up, down, mixed)
+     earns no points since v56: SPY's next 5 days were better after "down" than after "up".
+     In a down market last week's move counts instead (`_week_move`).
   4. Live confirmations the trader sees right now (each one an independent
      reason): a fresh catalyst, strength vs its sector/market today, volume
      well above average.
@@ -57,7 +59,8 @@ SIZE_GUIDE = {"HIGH": "no limit beyond settled cash; may add to a winner",
               "MEDIUM": "up to 25% of the account", "LOW": "a test position, 5-8% of the account",
               "NO": "do not open (exits are never gated)",
               "PARK": "park idle cash by the playbook's rule (section 4): up to two thirds of settled cash"}
-SHORT_SIDE_SETUPS = {"inverse", "defensive", "bounce", "fear"}
+INVERSE_FUNDS = {"SH", "PSQ", "RWM", "DOG", "SDS", "QID", "TWM", "DXD", "SPXU", "SPXS", "SQQQ", "TZA", "SDOW"}
+WEEK_EDGE = 0.20          # the top and bottom fifth of last week's movers (v56, down markets only)
 MIN_GROUP = 10
 MIN_IDEAS = 20
 MIN_IDEA_DAYS = 20        # separate days required to ADD points, lift size, or calibrate
@@ -258,6 +261,25 @@ def _chase(memory: dict, jump: float | None, setup: str) -> tuple[int, str, str 
                 f"({n} graded ideas, need {MIN_IDEAS} and a verdict): MEDIUM at most"), "MEDIUM"
 
 
+def _week_move(week, regime: str | None) -> tuple[int, str, bool]:
+    """Last week's move, in a DOWN market only (points, reason, refuse?). On the S&P 500 as it
+    really was, 2006-2026, bought at the next close and held 5 days while the mood was down:
+    last week's worst fifth beat the average stock by 0.40% (t 2.8) and its best fifth trailed
+    by 0.29% (t -2.7), the same sign in every 5-year block. In other moods it was about zero.
+    `week` = [5-day return minus SPY's, rank 0 (worst) to 1 (best) among the scanned stocks]."""
+    if regime != "down":
+        return 0, "", False
+    if not week or len(week) < 2 or week[0] is None or week[1] is None:
+        return 0, "last week's move against the scanned stocks: not in the brief", False
+    gap, rank = float(week[0]), float(week[1])
+    if rank >= 1 - WEEK_EDGE:
+        return 0, f"LAST WEEK'S WINNER: {gap:+.1%} against SPY over 5 days, top fifth of the scanned stocks", True
+    if rank <= WEEK_EDGE:
+        return 1, (f"last week's laggard: {gap:+.1%} against SPY over 5 days, bottom fifth of the scanned stocks; "
+                   "in a down market these beat the average stock over the next week"), False
+    return 0, f"last week's move {gap:+.1%} against SPY: middle of the scanned stocks", False
+
+
 def _condition_points(memory: dict, jump: float | None, setup: str, confirmations: int) -> tuple[int, str]:
     """Self-correcting points from graded market conditions (`drop` -5%+ vs `calm` flat-day buys)."""
     from .journal import JUMP_AT
@@ -381,17 +403,12 @@ def _context_points(memory: dict, setup: str, *, regime: str | None = None) -> t
 def score(*, side: str = "buy", setup: str = "", asset: str = "stocks", play: str = "",
           lookalike: dict | None = None, memory: dict | None = None, regime: str | None = None,
           crypto_flags: dict | None = None, confirmations: int = 0, ticker: str = "",
-          now: datetime | None = None, jump: float | None = None) -> dict:
+          now: datetime | None = None, jump: float | None = None, week=None) -> dict:
     """Points from each kind of evidence, the level, and the reasons in plain words."""
-    if setup == "index":
-        reasons = ["PARKING idle cash in SPY (or SGOV in a down tape) is not a trade: it is not scored, "
-                   "look-alikes do not apply, and it needs no IDEA line (playbook section 4)"]
-        size = SIZE_GUIDE["PARK"]
-        if (regime or "").lower() == "down" and ticker.upper() == "SPY":
-            reasons.append("DOWN REGIME (v54): SPY is below its 200-day average — do NOT park in SPY; "
-                           "use SGOV (3+ days, $50+) or hold settled cash.")
-            size = "do NOT park in SPY while regime is down: use SGOV (3+ days, $50+) or hold settled cash"
-        return {"level": "PARK", "score": 0, "size": size, "reasons": reasons}
+    if setup == "index" and ticker.upper() not in INVERSE_FUNDS:
+        reasons = ["PARKING idle cash in SPY is not a trade: it is not scored, look-alikes do not apply, and it "
+                   "needs no IDEA line (playbook section 4). The market's mood does not change this (v56)"]
+        return {"level": "PARK", "score": 0, "size": SIZE_GUIDE["PARK"], "reasons": reasons}
     parts: list[tuple[int, str]] = []
     if asset == "stocks":
         parts.append(_lookalike_points(lookalike))
@@ -419,13 +436,11 @@ def score(*, side: str = "buy", setup: str = "", asset: str = "stocks", play: st
                 up = f.get("btc_uptrend")
                 parts.append((1, "bitcoin in an uptrend") if up else (-2, "bitcoin below its 50-day average")
                              if up is False else (0, "bitcoin trend unknown"))
-        elif setup not in SHORT_SIDE_SETUPS:
-            r = eff_regime or ""
-            parts.append((1, "market regime up") if r == "up" else (-1, "market regime down") if r == "down"
-                         else (0, f"market regime {r or 'unknown'}"))
+        else:
+            parts.append((0, f"market regime {eff_regime or 'unknown'}: context only, no points (v56)"))
     c = max(0, min(int(confirmations or 0), 3))
     parts.append((1 if c >= 2 else 0, f"{c} live confirmation(s) (catalyst / relative strength / volume)"))
-    cap = None
+    cap, winner = None, ""
     if side == "buy" and asset == "stocks":
         cpts, cwhy, cap = _chase(memory, jump, setup)
         if cwhy:
@@ -433,6 +448,11 @@ def score(*, side: str = "buy", setup: str = "", asset: str = "stocks", play: st
         kpts, kwhy = _condition_points(memory, jump, setup, c)
         if kwhy:
             parts.append((kpts, kwhy))
+        wpts, wwhy, refuse = _week_move(week, eff_regime)
+        if refuse:
+            winner = wwhy
+        elif wwhy:
+            parts.append((0 if kpts > 0 else wpts, wwhy))       # a drop already scored is not counted twice
     total = sum(p for p, _ in parts)
     level = next((name for name, floor in LEVELS if total >= floor), "NO")
     order = ["NO", "LOW", "MEDIUM", "HIGH"]
@@ -445,6 +465,14 @@ def score(*, side: str = "buy", setup: str = "", asset: str = "stocks", play: st
         level = "NO"
         reasons.append(f"SETUP RECORD: {proven}: a proven loser, do not open; write the IDEA so it keeps being "
                        "graded, and the block lifts when the record recovers")
+    if side == "buy" and (setup == "inverse" or ticker.upper() in INVERSE_FUNDS):
+        level = "NO"
+        reasons.append("INVERSE (v56): no real-money buys. Bought in a down market these funds lost over the next 5 "
+                       "days in 2006-12, 2013-19 and 2020-26 alike; write the IDEA so it keeps being graded")
+    if winner:
+        level = "NO"
+        reasons.append(f"{winner}: in a down market these trail over the next week, so no real-money buy (v56); "
+                       "write the IDEA instead")
     if behind and level in ("HIGH", "MEDIUM"):
         level = "LOW"
         reasons.append(f"SETUP RECORD: {behind}: test size at most until that record turns positive")
@@ -479,7 +507,7 @@ def for_trade(ticker: str, setup: str, *, side: str = "buy", play: str = "", con
                 lookalike=evidence_for(brief, ticker, side), memory=memory,
                 regime=((brief.get("market") or {}).get("regime") or {}).get("label"),
                 crypto_flags=(brief.get("crypto") or {}).get("flags"), confirmations=confirmations,
-                ticker=ticker, now=now, jump=jump)
+                ticker=ticker, now=now, jump=jump, week=(brief.get("week_moves") or {}).get(ticker.upper()))
     out["ticker"] = ticker.upper()
     wash = _wash_sale(memory, ticker, side)
     if wash:

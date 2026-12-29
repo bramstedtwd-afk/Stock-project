@@ -1102,6 +1102,29 @@ def cmd_earnings(args) -> int:
     return 0
 
 
+def cmd_bondtest(args) -> int:
+    """The two bond-calendar rules, tested forward on paper: what a trade costs and what each rule holds."""
+    from . import bondtest
+
+    book = bondtest.load()
+    official = {}
+    if book.get("trades"):
+        try:
+            import yfinance as yf
+
+            for f in bondtest.FUNDS:
+                df = yf.download(f, start=book["trades"][0]["day"], auto_adjust=False, progress=False)
+                df.columns = [c[0] if isinstance(c, tuple) else c for c in df.columns]
+                official[f] = {str(d.date()): float(r["Close"]) for d, r in df.iterrows()}
+        except Exception:
+            pass                                 # the measured costs need no market data
+    print("\n".join(bondtest.lines(book, bondtest.report(book, official))))
+    if not book.get("marks"):
+        print("\nNothing measured yet. The watcher records it minutes before each close,")
+        print("once the Alpaca practice keys are saved (.\\start.bat keys).")
+    return 0
+
+
 def cmd_overnight(args) -> int:
     """The overnight edge, tested forward on paper: what a trade really costs, and the nights held."""
     from . import overnight
@@ -2554,6 +2577,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("overnight", help="the overnight edge's forward test: measured trading costs and paper nights")
     p.set_defaults(func=cmd_overnight)
+    p = sub.add_parser("bondtest", help="two bond-calendar rules tested on paper: trading costs and holdings")
+    p.set_defaults(func=cmd_bondtest)
 
     p = sub.add_parser(
         "analogs",

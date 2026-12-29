@@ -600,6 +600,43 @@ question, the settled-cash rule allows the same money only every other night
 50-80%, and 23/5 trading starts on 2026-12-06. Calls cannot express it (a
 day of time decay and a 0.5-2% round-trip spread against a 0.2% move).
 
+## Odd edges and the down-market rules (tested 2026-12-23 to 2026-12-29)
+
+**Odd ideas.** 65 rules on calendars, auctions, weather, funds and flows, fixed before
+looking, 2006-2015 to choose and 2016+ to check, luck judged over every idea tried.
+
+- **Treasury auctions: passed** (luck p 0.03 with all 65 counted). Hold TLT except for the 5
+  trading days before each 10-, 20- and 30-year auction. Weak on 1986-2005 (+0.7% a year,
+  t 1.1), and gone at about 0.10% a side.
+- **Month-end stocks to bonds: leaned.** With 4 trading days left, hold TLT instead of SPY if
+  SPY is ahead for the month. +2.7% a year on 1986-2005 (t 2.5), thin in ETFs since 2011.
+- The other 63 failed. The two above run on paper money (`.\start.bat bondtest`,
+  `bondtest.py`): the verdict is on cost per side after 40 fills (0.02% passes, 0.05% fails).
+- **High upside:** 12 rules for stocks that may jump, on the index as it really was. Beaten-down
+  stocks turning up gained 50%+ in 3 months 7.4% of the time against 0.8%, and lost 30%+ 6.0%
+  against 1.9%. No average edge.
+
+**The down mood pointed the wrong way.** Mood `down` = SPY under its 50-day average and down
+1%+ in 5 days, bought at the next close, 5 days held.
+
+| Test | Result |
+|---|---|
+| SPY after `down`, since 1993 | +0.55% against +0.16% otherwise (t 2.5); the reverse before 1975 |
+| SPY after `up` | +0.09% against +0.31% (t -2.9) |
+| Inverse funds bought in `down` | lost in 2006-12, 2013-19 and 2020-26 (SH -0.5%, SDS -1.1%, SQQQ -2.9%) |
+| T-bills instead of SPY in `down` | 3 to 6 points a year worse; worst fall since 2016 -27% against -34% |
+
+**Last week's move, `down` mood only,** S&P 500 as it really was, 2006-2026: last week's worst
+fifth beat the average stock by 0.40% in 5 days (t 2.8), the best fifth trailed by 0.29%
+(t -2.7). Same sign in all four 5-year blocks, at cut-offs from 5% to 30%, a day or two late, and
+without 2008, 2009 and 2020; a 3-ATR stop costs almost nothing. In other moods about 0.05%.
+The trader's own ideas agree in direction (led SPY by 3%+ the week before: -1.1%; lagged by
+4%+: +1.5%), but its four real buys of such laggards were all stopped out. Today's index list
+would have flattered these tests: use the members as they were.
+
+**In force since playbook v56:** no real-money inverse funds, SPY parking in every mood, no
+points for the mood, and last week's move in a down market.
+
 ## The owner's goal (2026-10-01)
 
 **Maximum growth: hold the market, manage risk only.** The trend rules are

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import os
 import logging
+from bisect import bisect_left
 from datetime import datetime, timezone
 
 from .db import SOURCE_OWNER, SOURCE_ROUTINE
@@ -304,6 +305,7 @@ def build_brief(
 
     result = engine.scan(portfolio=portfolio, capture_context=False, record=False)
     by_ticker = {s.ticker: s for s in result.suggestions}
+    scanned = list(by_ticker)
 
     requested = [t.strip().upper() for t in (tickers or []) if t.strip()]
     missing = [t for t in requested if t not in by_ticker]
@@ -401,6 +403,12 @@ def build_brief(
         ranges = daily_ranges(engine, by_ticker)
     except Exception as exc:
         log.warning("daily ranges skipped: %s", exc)
+
+    weeks = {}
+    try:                 # last week's move and its rank: a buy rule in down markets (playbook v56)
+        weeks = week_moves(engine, scanned, by_ticker)
+    except Exception as exc:
+        log.warning("last week's moves skipped: %s", exc)
 
     contracts_packet = None
     try:                 # government money to listed companies, sized against each company (playbook 6b)
@@ -512,6 +520,7 @@ def build_brief(
         "correlations": corr_map,
         "evidence": evidence,
         "ranges": ranges,
+        "week_moves": weeks,
         "market": market_snapshot,
         "snapshot_absorbed": snapshot,
         "graded_this_call": graded_now,
@@ -642,6 +651,40 @@ def daily_ranges(engine, by_ticker: dict) -> dict:
         except Exception:
             continue
     return out
+
+
+MIN_WEEK_STOCKS = 20
+
+
+def week_moves(engine, scanned, also=()) -> dict:
+    """{ticker: [5-day return minus SPY's, rank 0 (worst) to 1 (best)]} for the scanned stocks
+    at the last completed close. Funds are left out, and so is a stock whose prices stop on
+    another day than SPY's. Names in `also` (what the crowd is on, big reporters) are placed on the
+    same scale without shifting it. The confidence command uses it in a down market (playbook v56)."""
+    from .confidence import INVERSE_FUNDS
+    from .watcher import FUNDS
+
+    def five(t):
+        close = engine.market.history(t)["Close"].dropna()
+        return (str(close.index[-1])[:10], float(close.iloc[-1] / close.iloc[-6] - 1)) if len(close) > 5 else None
+
+    spy = five("SPY")
+    if not spy:
+        return {}
+    gaps, base = {}, set(scanned)
+    for t in dict.fromkeys([*scanned, *also]):
+        if t in FUNDS or t in INVERSE_FUNDS or t.startswith("^") or "-USD" in t or "=" in t:
+            continue
+        try:
+            got = five(t)
+        except Exception:
+            continue
+        if got and got[0] == spy[0] and got[1] == got[1]:
+            gaps[t] = got[1] - spy[1]
+    scale = sorted(g for t, g in gaps.items() if t in base)
+    if len(scale) < MIN_WEEK_STOCKS:                # too few to call anything the best or worst fifth
+        return {}
+    return {t: [round(g, 4), round(min(bisect_left(scale, g) / (len(scale) - 1), 1.0), 3)] for t, g in gaps.items()}
 
 
 def _attention_tickers(social_packet: dict | None, live_packet: dict | None) -> list[str]:

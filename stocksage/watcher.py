@@ -1821,8 +1821,35 @@ def run_once(memory_reader=None) -> str | None:
         pulse(state, now)
         practice(state, now, memory)
         overnight_test(now)
+        bond_test(now)
     save_state(state)
     return sent
+
+
+def bond_test(now: datetime, http=None, book: dict | None = None, fetch=None) -> list[str]:
+    """The two bond-calendar rules (bondtest.step) on the Alpaca PAPER account, where its keys
+    are saved. Never fatal. The book is saved even after a failure: an order that was sent
+    must be remembered."""
+    from . import bondtest, paper
+
+    if not paper.configured() and http is None:
+        return []
+    own, done = book is None, []
+    try:
+        book = bondtest.load() if own else book
+        before = json.dumps(book, sort_keys=True)
+        try:
+            done = bondtest.step(book, now, http=http, fetch=fetch)
+        finally:
+            if own and json.dumps(book, sort_keys=True) != before:
+                bondtest.save(book)
+    except paper.NotPaper as exc:
+        log(f"bond test stopped: {exc}")
+    except Exception as exc:
+        log(f"bond test skipped ({type(exc).__name__})")
+    for line in done:
+        log(line)
+    return done
 
 
 def overnight_test(now: datetime, http=None, book: dict | None = None) -> list[str]:

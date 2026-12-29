@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import json
 import sys
 
@@ -71,8 +73,8 @@ def _sample_brief_and_memory():
             "playbook": 54,
         },
         "confidence": {"earned": False},
-        "vs_market": {"line": "ahead of SPY by 2.7%"},
-        "trading_drawdown": {"pct": -0.032, "brake": False},
+        "vs_market": {"since": "2026-10-29T19:37+00:00", "account": 0.027, "spy": 0.01, "ahead": 0.017},
+        "trading_drawdown": -0.032,             # a plain number, as journal writes it
         "discipline": {
             "limit_hit": False,
             "cool_off": True,
@@ -80,7 +82,7 @@ def _sample_brief_and_memory():
             "stopped_today": ["SPG"],
             "line": "COOL-OFF: 4 losing sales in a row.",
         },
-        "tax": {"wash_tickers": ["PG"]},
+        "recent": [{"ticker": "PG", "pnl": -1.2, "closed": datetime.now(timezone.utc).isoformat()}],
         "open": [
             {
                 "ticker": "PCG",
@@ -106,7 +108,7 @@ def test_run_pack_content_filtering_and_rules():
     assert "open `stocksage routine playbook.md`" in text.lower()
     assert "Off-hours runs (7:35, 8:35, 4:35–6:35 PM ET):" in text
     assert "3:35 PM ET check:" in text
-    assert "NEVER park in `SPY`" in text
+    assert "No real-money inverse funds" in text and "NEVER park" not in text
     assert "`PCG` [WHOLE 3sh]" in text
     assert "no_revenge=SPG" in text
     assert "wash_30d=PG" in text

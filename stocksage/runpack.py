@@ -9,12 +9,14 @@ lightweight cloud container, never places orders, no broker calls).
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+from .confidence import BRAKE_AT, WEEK_EDGE
 
 RUNPACK_NAME = "StockSage Run Pack.md"
 MAX_BYTES = 15_360
-_DEFAULT_VERSION = 55
+_DEFAULT_VERSION = 56
 _ROUTINE_PATH = Path(__file__).resolve().parent.parent / "ROUTINE.md"
 
 
@@ -71,12 +73,15 @@ def _run_card(version: int) -> str:
         f"`python -m stocksage.journal note '...'` call (`STOP` only on change/missing or 3:35 PM ET, `RUN` last "
         f"starting `v{version}:`; single quotes, no `$`).",
         "- **Confidence, sizing & discipline (§3–§4):** `HIGH` (4+): up to settled cash · `MEDIUM` (2–3): "
-        "≤25% · `LOW` (0–1): 5–8% test · `NO` (<0 or proven loser t ≤ -3): pass, log `IDEA`. Risk ~1% SAFE / "
+        "≤25% · `LOW` (0–1): 5–8% test · `NO` (<0, a proven loser, or a v56 refusal): pass, log `IDEA`. Risk ~1% SAFE / "
         "2–5% AGGRESSIVE × `RISK: Nx`; 3-ATR stop / 6-ATR target. ≤5 positions (prefer 3 whole-share slots), "
         "≤3/sector, watch `CORRELATION NOTE` (r ≥ 0.75). `-4%` daily loss limit blocks buys; no same-day "
         "revenge buyback after a loss; 2-loss `COOL-OFF` & 10% trade-drawdown brake cap buys at `LOW`. "
-        "Cash park: `up`/`mixed` -> ≤2/3 settled in `SPY` (`PARK`, keep ≥10 dollars); **`down` regime (v54) "
-        "-> NEVER park in `SPY`** — use `SGOV` (3+ days, 50+ dollars) or cash.",
+        "Cash park, in every mood (v56): ≤2/3 settled in `SPY` (`PARK`, keep ≥10 dollars); `SGOV` only for 50+ "
+        "dollars idle 3+ days.",
+        "- **Market mood (v56):** the mood earns no points. **No real-money inverse funds, ever** (`IDEA` only). "
+        "**In a `down` mood:** no real-money buy in last week's top fifth against SPY (`week TOP fifth` below; the "
+        "confidence command answers `NO`); the bottom fifth gets +1, stop as usual.",
         "- **Sessions (§8, ET):** **Pre (7:00–9:30)** whole shares, limit `extended_hours`, watcher stops | "
         "**Reg (9:30–4:00)** whole limit / fractional market, resting stops on whole shares | "
         "**After (4:00–8:00)** whole shares, limit `extended_hours` (≤0.5% through last, spread ≤1%), "
@@ -101,16 +106,20 @@ def _fmt_num(val, digits: int = 2) -> str:
         return "?"
 
 
-def _wash_tickers(memory: dict) -> list[str]:
-    tax = memory.get("tax") or {}
+def _wash_tickers(memory: dict, now: datetime | None = None) -> list[str]:
+    """Names sold at a loss in the last 30 days: buying one back defers that loss for tax."""
+    now = now or datetime.now(timezone.utc)
     out: list[str] = []
-    for key in ("wash_sales", "wash_tickers", "recent_losses"):
-        for item in tax.get(key) or []:
-            t = item.get("ticker") if isinstance(item, dict) else item
-            if t:
-                t_u = str(t).upper()
-                if t_u not in out:
-                    out.append(t_u)
+    for t in memory.get("recent") or []:
+        try:
+            closed = datetime.fromisoformat(str(t.get("closed")))
+        except ValueError:
+            continue
+        if closed.tzinfo is None:
+            closed = closed.replace(tzinfo=timezone.utc)
+        name = str(t.get("ticker") or "").upper()
+        if name and name not in out and (t.get("pnl") or 0) < 0 and now - closed <= timedelta(days=30):
+            out.append(name)
     return out
 
 
@@ -119,7 +128,7 @@ def _account_snapshot(memory: dict, brief: dict) -> str:
     memory = memory or {}
     trader = memory.get("trader") or {}
     disc = memory.get("discipline") or {}
-    dd = memory.get("trading_drawdown") or memory.get("drawdown") or {}
+    dd = memory["trading_drawdown"] if "trading_drawdown" in memory else memory.get("drawdown")
     vs = memory.get("vs_market") or {}
     conf = memory.get("confidence") or {}
 
@@ -141,12 +150,14 @@ def _account_snapshot(memory: dict, brief: dict) -> str:
         f"- **Account & gate:** equity `{eq}`, settled cash `{cash}`, last_run `{last_run}`{rt_s}, "
         f"confidence gate `{gate_s}`"
     )
-    vs_line = vs.get("line") or vs.get("summary")
-    dd_pct = dd.get("pct") if isinstance(dd, dict) else None
-    brake = bool(isinstance(dd, dict) and dd.get("brake"))
-    if vs_line or dd_pct is not None:
-        dd_bit = f" · trade drawdown {float(dd_pct):+.1%} (brake {'ON' if brake else 'off'})" if dd_pct is not None else ""
-        lines.append(f"- **Scoreboard:** {vs_line or 'n/a'}{dd_bit}")
+    bits = []
+    if vs.get("account") is not None and vs.get("spy") is not None:
+        bits.append(f"account {vs['account']:+.1%} vs SPY {vs['spy']:+.1%} since {str(vs.get('since') or '?')[:10]}")
+    if dd is not None:
+        brake = f"ON at {BRAKE_AT:.0%}: new buys LOW size" if dd <= BRAKE_AT else f"off, comes on at {BRAKE_AT:.0%}"
+        bits.append(f"trade drawdown {dd:+.1%} (brake {brake})")
+    if bits:
+        lines.append("- **Scoreboard:** " + " · ".join(bits))
 
     stopped_today = [str(x).upper() for x in (disc.get("stopped_today") or []) if x]
     wash = _wash_tickers(memory)
@@ -240,6 +251,7 @@ def _relevant_research(brief: dict, memory: dict) -> str:
 
     ev_map = brief.get("evidence") or {}
     ranges = brief.get("ranges") or {}
+    weeks = brief.get("week_moves") or {}
     vol_map = brief.get("vol") or {}
     corr_map = brief.get("correlations") or {}
 
@@ -263,6 +275,9 @@ def _relevant_research(brief: dict, memory: dict) -> str:
                 bits.append(f"atr `{float(rng):.1%}`")
             except (TypeError, ValueError):
                 pass
+        wk = weeks.get(t)
+        if wk and (wk[1] >= 1 - WEEK_EDGE or wk[1] <= WEEK_EDGE):
+            bits.append(f"week {'TOP' if wk[1] >= 1 - WEEK_EDGE else 'bottom'} fifth ({wk[0]:+.1%} vs SPY)")
         v = vol_map.get(t) or {}
         if v.get("regime"):
             rk = v.get("iv_rank") if v.get("iv_rank") is not None else v.get("hv_rank")

@@ -144,7 +144,7 @@ def test_shadow_renders_helium_note_and_v55_trend_leaders():
     assert "MULTI-ASSET TREND LEADERS (v55)" in rendered
     assert "GLD (+11.2%), QQQ (+4.5%)" in rendered
     assert "GEMINI HELIUM CO-TRADER NOTE" in rendered
-    assert "PLAYBOOK v55" in rendered
+    assert "PLAYBOOK v56" in rendered
 
 
 def test_shadow_reads_market_trend_leaders_dict_shape():

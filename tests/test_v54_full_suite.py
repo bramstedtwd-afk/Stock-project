@@ -85,7 +85,7 @@ def test_widened_scanners_advisor_screens_and_dossier_spreads():
     assert "Defined-risk vertical spread ideas" in dossier
 
 
-def test_playbook_v54_sgov_down_regime_and_spread_plan():
+def test_parking_and_spread_plan():
     import re
 
     routine = Path(__file__).resolve().parent.parent / "ROUTINE.md"
@@ -96,7 +96,7 @@ def test_playbook_v54_sgov_down_regime_and_spread_plan():
     park_down = confidence.score(side="buy", setup="index", ticker="SPY", regime="down")
     assert park_down["level"] == "PARK"
     assert "not a trade" in park_down["reasons"][0]
-    assert any("SGOV" in r for r in park_down["reasons"])
+    assert not any("NOT park" in r for r in park_down["reasons"]), "v56: SPY parking is allowed in every mood"
 
     sp_bear_debit = vol.spread_plan("DIS", 130.0, "down", {"regime": "cheap"}, budget=150.0)
     assert sp_bear_debit and sp_bear_debit["structure"] == "bear put debit spread"
@@ -146,7 +146,7 @@ def test_shadow_v54_shares_mode_and_paper_screen_bounce():
     assert by_t["SPG"]["shares_mode"] == "fractional"
     assert by_t["PCG"]["shares_mode"] == "whole"
     txt = shadow.render_shadow_brief(rep)
-    assert "do NOT park idle cash in SPY" in txt
+    assert "idle cash may park in SPY" in txt
     assert "FRACTIONAL — watcher stop only" in txt
     assert "WHOLE — resting stop eligible" in txt
 
@@ -190,8 +190,8 @@ def test_executor_guardrails_dry_run_kill_switch_and_account_locks(tmp_path):
                                account_number="PA12345", broker_client=broker, env=env_on, state_path=tmp_path)
 
     # 5. Down-regime SPY park refused, missing stop refused, quote drift refused
-    with pytest.raises(executor.ExecutionBlocked, match="SGOV"):
-        executor.execute_order({"side": "buy", "ticker": "SPY", "dollars": 50.0, "setup": "index"},
+    with pytest.raises(executor.ExecutionBlocked, match="inverse funds"):
+        executor.execute_order({"side": "buy", "ticker": "SH", "dollars": 50.0, "setup": "inverse"},
                                broker="robinhood", live=False, memory=mem, live_price=688.0, env=env_on, state_path=tmp_path)
     with pytest.raises(executor.ExecutionBlocked, match="stop"):
         executor.execute_order({"side": "buy", "ticker": "PCG", "dollars": 30.0},

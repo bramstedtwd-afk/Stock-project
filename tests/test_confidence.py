@@ -11,16 +11,16 @@ WORKING = {"trades": 14, "avg_return": 0.02, "verdict": "working: keep doing it"
 LOSING = {"trades": 12, "avg_return": -0.015, "verdict": "losing money: do less of this"}
 
 
-def test_backed_history_plus_a_working_setup_in_an_up_market_is_high():
+def test_backed_history_plus_a_working_setup_is_high():
     r = cf.score(setup="pullback", lookalike=BACKED, memory={"by_setup": {"pullback": WORKING}},
                  regime="up", confirmations=2)
-    assert r["level"] == "HIGH" and r["score"] == 7 and "no limit" in r["size"]
+    assert r["level"] == "HIGH" and r["score"] == 6 and "no limit" in r["size"]
 
 
-def test_history_that_loses_or_a_losing_setup_blocks_the_trade():
+def test_history_that_loses_blocks_and_a_losing_setup_is_test_size_at_most():
     assert cf.score(setup="gap", lookalike=LOSES, regime="up", confirmations=3)["level"] == "NO"
     r = cf.score(setup="gap", lookalike=BACKED, memory={"by_setup": {"gap": LOSING}}, regime="down")
-    assert r["level"] == "NO" and any("losing" in x for x in r["reasons"])
+    assert r["level"] == "LOW" and any("losing" in x for x in r["reasons"])
 
 
 def test_no_evidence_at_all_is_a_test_position_not_a_guess():
@@ -35,10 +35,10 @@ def test_small_groups_do_not_count_and_play_is_the_fallback():
     assert any("SAFE trades" in x for x in r["reasons"])
 
 
-def test_short_side_setups_are_not_punished_for_a_falling_market():
-    plain = cf.score(setup="pullback", lookalike=BACKED, regime="down")
-    inverse = cf.score(setup="inverse", lookalike=BACKED, regime="down")
-    assert inverse["score"] == plain["score"] + 1
+def test_the_mood_scores_no_setup_up_or_down():
+    """v56: SPY's next 5 days were better after "down" than after "up"."""
+    for setup in ("pullback", "defensive", "bounce"):
+        assert len({cf.score(setup=setup, lookalike=BACKED, regime=r)["score"] for r in ("up", "mixed", "down")}) == 1
 
 
 def test_crypto_uses_bitcoins_trend_and_its_own_record():
@@ -207,7 +207,7 @@ def test_a_setup_leaning_wrong_in_the_current_regime_never_inherits_an_overall_b
     }
     lean_like = {"n": 150, "dates": 60, "edge": 0.001, "lower": -0.001, "hit_rate": 0.52, "backed": False}
     down = cf.score(setup="brain", lookalike=lean_like, memory=mem, regime="down")
-    assert down["level"] == "NO" and any("leaning wrong" in r for r in down["reasons"])
+    assert down["score"] == 0 and any(r.startswith("-1") and "leaning wrong" in r for r in down["reasons"])
     mixed_mem = dict(mem, regime_now="mixed")
     mixed = cf.score(setup="brain", lookalike=lean_like, memory=mixed_mem, regime="mixed")
     assert mixed["level"] == "MEDIUM" and mixed["score"] == 3

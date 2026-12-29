@@ -11,8 +11,8 @@ Safety architecture:
         mismatch so Personal/Roth accounts can never be touched.
       - Alpaca Live adapter refuses any `PA...` paper account number.
   * Mandatory guardrails (`validate_order`): order dollar cap, position size cap,
-    daily order cap (exits exempt), daily loss discipline (exits exempt), down-regime
-    SPY park block (SGOV/cash only), mandatory stop-loss on stock buys, and 3%
+    daily order cap (exits exempt), daily loss discipline (exits exempt), the
+    inverse-fund block (v56), mandatory stop-loss on stock buys, and 3%
     live-quote drift guard.
   * Sanitized audit trail in `~/.stocksage/executor.log` (never secrets or 9-digit
     account numbers).
@@ -283,11 +283,10 @@ def validate_order(
 
     if side == "buy":
         disc = confidence.todays_discipline(memory, now)
-        if disc.get("daily_limit"):
+        if disc.get("limit_hit"):
             reasons.append("daily loss limit active: buys blocked today (exits allowed)")
-        reg = str(memory.get("regime_now") or "").lower()
-        if ticker == "SPY" and setup == "index" and reg == "down":
-            reasons.append("Playbook v54: do NOT park cash in SPY during a down regime (use SGOV or hold cash)")
+        if setup == "inverse" or ticker in confidence.INVERSE_FUNDS:
+            reasons.append("Playbook v56: no real-money buys of inverse funds")
 
         max_order = _float_env("STOCKSAGE_MAX_ORDER_DOLLARS", DEFAULT_MAX_ORDER_DOLLARS, em)
         if est_dollars > max_order:

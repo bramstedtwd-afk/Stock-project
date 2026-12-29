@@ -213,10 +213,7 @@ def build_shadow_report(
 
     regime = (((brief.get("market") or {}).get("regime") or {}).get("label")
               or memory.get("regime_now") or "unknown")
-    if str(regime).lower() == "down":
-        cash_park = "Regime is DOWN: do NOT park idle cash in SPY — use SGOV (3+ days, >= $50) or hold settled cash."
-    else:
-        cash_park = f"Regime is {regime}: idle cash may park in SPY (up to 2/3 settled) or wait for HIGH/MEDIUM setups."
+    cash_park = f"Regime is {regime}: idle cash may park in SPY (up to 2/3 settled) or wait for HIGH/MEDIUM setups."
 
     vol_map = brief.get("vol") or {}
     raw_screens = (brief.get("screens") or {}).get("screens") or {}
@@ -318,7 +315,7 @@ def render_shadow_brief(report: dict) -> str:
         f"SHADOW CO-TRADER BRIEF — {et_s} ({ct_s})",
         "=" * 64,
         f"Regime: {report.get('regime', 'unknown')}  |  SPY: {spy_p}{spy_c}  |  Cloud trader: {trader_s}",
-        f"Cash park (v55): {report.get('cash_park_guidance', '')}",
+        f"Cash park (v56): {report.get('cash_park_guidance', '')}",
         "",
         "ACTION NOW / STOP WATCH",
     ]
@@ -337,7 +334,7 @@ def render_shadow_brief(report: dict) -> str:
             f"  [{h['status']}] {h['ticker']}: now {p} | stop {stop}{s_dist} | target {target}{t_dist}{vs} [{mode_tag}]"
         )
 
-    lines += ["", "TOP CANDIDATES (PLAYBOOK v55 CONFIDENCE)"]
+    lines += ["", "TOP CANDIDATES (PLAYBOOK v56 CONFIDENCE)"]
     cands = report.get("candidates") or []
     if not cands:
         lines.append("  No clean BUY candidates passed blackout & confidence checks.")

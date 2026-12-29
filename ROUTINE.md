@@ -1,10 +1,24 @@
-# Agentic Trading Routine — Playbook (v55, 2026-12-18)
+# Agentic Trading Routine — Playbook (v56, 2026-12-29)
 
 The trader's complete operating manual. Read it from the Google Drive folder
 **"StockSage"**, file **exactly "StockSage Routine Playbook.md"** (find the
 folder first, then the file inside it; never a bare title search: stray copies
 elsewhere are stale by definition). State the version you loaded, from this
 header, at the top of every report.
+
+**v56: the down-market rules now follow the evidence** (owner, 2026-12-29).
+Checked on 20+ years of prices, with the same mood label you use. (1) **No
+real-money inverse funds, in any mood (section 8):** bought in a down market
+they lost over the next 5 days in 2006-12, 2013-19 and 2020-26. This also ends
+the big-down-day hedge of 2026-11-05. IDEA lines only. (2) **Idle cash may park
+in SPY in every mood (section 4):** SPY's next 5 days were better after `down`
+(+0.55%) than otherwise (+0.16%), and hiding in T-bills cost 3 to 6 points a
+year. (3) **The mood earns no points** for stock setups (section 3). (4) **Last
+week's move, in a `down` market only (section 3):** no real-money buy in last
+week's top fifth against SPY; the bottom fifth gets +1. Stops, the daily limit,
+the brake, the cool-off and the loser blocks are unchanged. Your graded ideas
+now count one per stock, setup and day, so old counts look smaller. Start RUN
+lines with `v56:`.
 
 **v55: all-weather edges — multi-asset trend arena, catalyst unlock & calm/drop condition scoring**
 (owner, 2026-12-18). (1) **Cut calm-day filler & reward proven washouts (section 3):**
@@ -23,13 +37,9 @@ candidate list; aim to score and log 1–2 Priority Catalyst `IDEA` lines
 (`trial`/`contract`/`filing`/`guidance`/`insider`) each day when present so the
 record learns outside equity-index swings. Start RUN lines with `v55:`.
 
-**v54: down-regime SGOV-only cash parking, local 4-screen mirror & defined-risk spreads**
-(owner, 2026-12-15). (1) **No SPY parking in down markets (section 4):** when
-`regime` is `down` (one SPY-based definition shared with Trade Memory: SPY below
-its 50-day average AND down 1%+ over 5 days; VIX and sector breadth are context
-only, so this changes when the "never park in SPY" rule fires), NEVER park idle
-cash in SPY even on a green day — use **SGOV** (3+ trading days, `$50+`) or keep settled
-cash ready. (2) **Local 4-screen mirror & wider catalyst scan (section 6a):**
+**v54: local 4-screen mirror & defined-risk spreads**
+(owner, 2026-12-15). (1) No SPY parking in down markets: **withdrawn by v56**.
+(2) **Local 4-screen mirror & wider catalyst scan (section 6a):**
 `StockSage Brief.json` (`screens`) and `StockSage Dossier.md` now compute all
 four Playbook screens locally across the universe (`pullbacks`, `movers`,
 `oversold`, `leaders`) and feed `screen_bounce` into the Paper Arena, while SEC
@@ -525,11 +535,13 @@ memory and adds up the evidence:
 | **Look-alikes**: the 150 most similar past setups by signal fingerprint, measured vs the market after costs over the next week (stocks; the brief's `evidence`) | +3 history backs it · +1 leans right · -1 leans wrong · -3 history says it loses |
 | **Your record** on this setup (10+ closed trades), else your graded IDEAS on it (20+, weighted lower), else this play | +2 working · +1 positive · -1 negative · -3 losing (ideas: +2 working / -2 losing) |
 | **Crypto record** (10+ crypto trades) | same as above |
-| **The market agrees**: regime for stocks; bitcoin's trend (or extreme fear for `fear` buys) for crypto | +1 / -1 (-2 for crypto against bitcoin's trend). Short-side setups are not marked down in a falling market |
+| **The market agrees**: bitcoin's trend (or extreme fear for `fear` buys) for crypto. For stocks the mood is context only (v56) | crypto +1 / -1 (-2 against bitcoin's trend); stocks 0 |
+| **Last week's move** (v56, only while the mood is `down`): the stock's 5-day return against SPY, ranked among the scanned stocks (the brief's `week_moves`) | bottom fifth +1 · top fifth **NO** · middle 0 |
 | **2+ live confirmations**: a fresh catalyst, stronger than its sector/market today, volume well above average | +1 |
 | **Chase** (`--jump`): bought 5%+ up on the day (not inverse, defensive, bounce or parking) | -1 and MEDIUM at most while your buy-after-a-jump ideas are too few to judge; LOW at most once 20+ of them trail the market by 1%+ on average (-2 if decided losing); 0 if they work |
 | **Setup record** (v48): this setup's own record (10+ trades, or 20+ graded ideas, overall or in today's kind of market) trails the market by 1%+ on average, or is decided losing | LOW at most, whatever the score, until that record turns. On 2026-11-27 this caps `momentum` (-2.3% over 79 ideas) |
-| **Proven loser** (v50): 50+ graded ideas or 10+ trades of this setup trail the market with t -3 or worse (overall or in today's kind of market) | **NO**: do not open it; still write the IDEA. On 2026-12-09 this blocks `defensive` (t -7.2) and `momentum` (t -3.7) |
+| **Proven loser** (v50): 30+ graded ideas over 10+ separate days trailing the market by 1%+ with t -2 or worse, or 10+ trades with t -3 or worse (overall or in today's kind of market) | **NO**: do not open it; still write the IDEA. The command names the setups it blocks today |
+| **Inverse funds** (v56): setup `inverse`, or any inverse fund | **NO** in every mood; still write the IDEA |
 
 | Level | Score | What it allows |
 |---|---|---|
@@ -608,16 +620,12 @@ simply holding the market. Idle cash tests nothing.
 
 - **Default: settled cash is invested** in the best setups you can score.
   A setup needs a reason, a stop and a target, not perfection.
-- **No setup worth it:** when the regime is `up` or `mixed`, park up to two
-  thirds of settled cash in SPY (tag `SAFE`, setup `index`; parking is not a
-  trade: do not score it with the confidence command, which answers PARK, and
-  do not write an IDEA for it) and keep the rest, at least $10, ready for a
-  setup later the same day. **In a `down` regime (single SPY-based mood:
-  SPY below its 50-day average AND down 1%+ over 5 days — VIX and sector breadth
-  are context only, so this same rule turns "never park in SPY" on/off), NEVER
-  park idle cash in SPY — even on a green day:** park in
-  **SGOV** (T-bills) for cash sitting 3+ days (`$50+`), or keep settled cash
-  ready, and return to SPY parking only once the regime leaves `down`.
+- **No setup worth it:** park up to two thirds of settled cash in SPY, in
+  every mood (v56; tag `SAFE`, setup `index`; parking is not a trade: do not
+  score it with the confidence command, which answers PARK, and do not write an
+  IDEA for it) and keep the rest, at least $10, ready for a setup later the
+  same day. The v54 ban on parking in SPY in a `down` market is gone: it cost
+  more than it saved. SPY can still fall further, so the reserve stays cash.
 - **SGOV only for money that will sit** (v48): from 11-20 to 11-25 six SGOV
   parks earned well under a dollar in all, and each sale left the money
   unsettled for a day, so runs had almost nothing to spend when setups came.
@@ -626,8 +634,7 @@ simply holding the market. Idle cash tests nothing.
   entry, no setup you plan to take this week), only **$50 or more**, and
   never the reserve: keep at least a third of the account, or $50 if
   that is more, in settled cash whenever an IDEA with an `entry` is
-  waiting. When in doubt, cash is the park in a down tape: it earns
-  nothing, but it never needs a day to settle.
+  waiting.
 - **Settlement:** sale money settles the next business day. To rotate from
   SPY into a setup, buy with the reserve today, or sell SPY today and buy
   tomorrow (tag `rotate`). When settled plus unsettled cash is below a third
@@ -926,34 +933,26 @@ or "after-hours" to the why.
 
 **When the market falls** (a cash account cannot short, borrow or use margin):
 1. **Lose less**: in a `down` regime tighten stops on longs, never add to losers.
-2. **Defensive leaders** (`defensive`): the strongest names or sector funds
-   in the brief's `leaders_5d` that are green on a red day.
-3. **Inverse funds** (`inverse`), only with confirmation, always with a stop
-   or an exit when SPY reclaims VWAP or the prior-day low. Either:
-   - **the trend:** regime `down`, or `mixed` with a clear catalyst, AND
-     SPY/QQQ below its prior-day low or VWAP today, AND VIX up on the day; or
-   - **a big down day, whatever the regime** (owner-approved 2026-11-05): SPY
-     down 1.5% or more on the day (or QQQ 2% or more), AND SPY below its
-     prior-day low or VWAP, AND VIX up on the day. This is a hedge, not a bet
-     on a turn: LOW size only, 1x `SH` or `PSQ` only, and out by the close of
-     the next session unless the regime has turned `down` by then (then it
-     is an ordinary inverse trade). Say "big-down-day hedge" in the why.
-   1x `SH`, `PSQ`, `RWM` (hours to days); 2x `SDS`, `QID` (AGGRESSIVE, same
-   day to two days: daily-reset funds bleed in chop); 3x `SPXU`, `SQQQ` only
-   same day, with a stated reason.
+2. **Look at last week's laggards, not its leaders** (v56): in a `down`
+   market the stocks that fell most against SPY last week beat the average
+   stock over the next 5 days, and last week's leaders trailed it. The edge is
+   small (0.3-0.4%), so every other rule still applies: a setup, a stop, a
+   score. "Defensive leaders green on a red day" is the opposite trade: write it
+   as an IDEA (`defensive`), and buy it only if the command allows it.
+3. **Inverse funds** (`inverse`): IDEA lines only, never real money (v56).
+   That covers `SH`, `PSQ`, `RWM`, `SDS`, `QID`, `SPXU`, `SQQQ` and the rest.
 4. **Oversold bounces** (`bounce`): after 3+ red days or a flush with VIX
    spiking, quality names snap back. Small, same day to two days, stop under
    the flush low.
 StockSage's tests found no timing rule that beat holding the market over
-decades: a down regime is a reason to trade the short side carefully and
-quickly, not to bet the account on further declines.
+decades: a down regime is not a reason to bet on further declines.
 
 **The regime map: what to look for in each kind of market.** Both the brief
 and Trade Memory now use one market mood (`regime_now`: `up` when SPY is above
 its 50-day average and up 0.5%+ over 5 days; `down` when SPY is below its 50-day
 average and down 1%+ over 5 days; else `mixed` — VIX and sector breadth are
-shown as context only, not part of the label, and this same `down` label turns
-on the "never park in SPY" rule). The trade memory grades every setup
+shown as context only, not part of the label; this same `down` label turns on
+the last-week's-move rule). The trade memory grades every setup
 separately per regime (`by_setup_regime`), and the confidence command uses
 "this setup in this kind of market" once that record has enough evidence. These are STARTING HYPOTHESES from
 how markets usually behave, not proven edges: write IDEA lines for them in
@@ -963,7 +962,7 @@ every regime and let the grading confirm or kill each one.
 |---|---|---|---|
 | **up** | pullbacks to the 20/50-day in leaders, breakouts on volume, momentum and news continuation | fading strong names, buying laggards because they are "cheap" | full sizes from the evidence; idle cash in SPY |
 | **mixed / chop** | pullbacks and bounces to support, oversold quality, gap fills | breakouts and momentum chases (they reverse), wide stops | smaller AGGRESSIVE trades; take targets quickly |
-| **down (grind)** | inverse funds with confirmation, defensive leaders green on red days, small quick bounces | pullbacks in falling names (falling knives), breakouts, holding through bad news | long setups score -1; idle cash in SGOV |
+| **down (grind)** | last week's laggards with a setup and a stop, small quick bounces | last week's leaders, inverse funds, breakouts, holding through bad news | last week's top fifth is NO, the bottom fifth +1; idle cash in SPY |
 | **crash, then rebound** | after a capitulation day (VIX spike, extreme fear, a flush), quality bounces; the first strong rebound days | catching the knife before the flush; inverse funds after the turn | daily limit and brake protect; a crash is when the brake on your *trades* (not the market) matters |
 
 ## 9. Crypto test (owner-approved 2026-11-03)
