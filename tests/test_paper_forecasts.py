@@ -42,7 +42,7 @@ class FakeAlpaca:
 def test_a_practice_trade_risks_the_same_share_and_carries_its_level():
     http = FakeAlpaca()
     o = paper.bracket("abc", "high", "pull-back", stop=95.0, target=110.0, http=http, now=NOW)
-    assert o["qty"] == "100", "0.5% of 100,000 = 500 at risk, 5 a share"
+    assert o["qty"] == "30", "0.15% of 100,000 = 150 at risk, 5 a share"
     assert o["order_class"] == "bracket" and o["stop_loss"]["stop_price"] == 95.0
     assert o["client_order_id"].startswith("ss-HIGH-pullback-ABC-")
     with pytest.raises(ValueError):

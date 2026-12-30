@@ -828,7 +828,8 @@ whether the market's first reaction was wrong**, over hours to days.
 BUY ideas (LOW, MEDIUM or HIGH, stock, written in the regular session) into
 a bracket order on an Alpaca PAPER account (play money, real prices): the
 entry at market, your stop and your target attached, every one risking the
-same 0.5% of the paper account. Alpaca exits them by itself. They are graded
+same small share of the paper account. Alpaca exits them at the stop or target,
+and one still open after 10 trading days is sold. They are graded
 in R by level and setup ("PRACTICE TRADES" in the trade report) and count
 toward calibration. All you do: name `stop` and `target` in every BUY
 idea's why (`[MEDIUM] stop 95 target 110, pullback to the 50-day`). Nothing

@@ -33,23 +33,27 @@ def at(day, hour=15, minute=55):
 class Fake:
     def __init__(self, spy_ahead=True, number="PA1", early=()):
         self.spy_ahead, self.number, self.early = spy_ahead, number, early
-        self.sent, self.orders, self.fail = [], {}, None
+        self.sent, self.orders, self.fail, self.power, self.refuse = [], {}, None, "200000", False
 
     def __call__(self, method, url, body):
         if "/v2/calendar" in url:
             return [{"date": d, "open": "09:30", "close": "13:00" if d in self.early else "16:00"} for d in DAYS]
         if url.endswith("/v2/account"):
-            return {"account_number": self.number}
+            return {"account_number": self.number, "buying_power": self.power}
         if "/quotes/latest" in url:
             return {"quote": {"bp": 99.99, "ap": 100.01}}
         if "/bars?" in url:
             up = ("SPY" in url) == self.spy_ahead
             return {"bars": [{"t": d + "T05:00:00Z", "c": 100 + (0.5 * i if up else 0)} for i, d in enumerate(["2026-11-30", *DAYS[:40]])]}
         if "by_client_order_id" in url:
-            return self.orders.get(url.split("client_order_id=")[1], {})
+            if url.split("client_order_id=")[1] not in self.orders:
+                raise paper.Refused(404, "order not found")          # what Alpaca really answers
+            return self.orders[url.split("client_order_id=")[1]]
         if method == "POST":
             if self.fail == body["client_order_id"]:
                 raise OSError("dropped")
+            if self.refuse:
+                raise paper.Refused(403, "insufficient buying power")
             self.sent.append(body)
             self.orders[body["client_order_id"]] = {"client_order_id": body["client_order_id"], "status": "filled",
                                                     "filled_qty": "100", "filled_avg_price": "100.01"}
@@ -119,10 +123,33 @@ def test_a_send_that_fails_between_the_two_halves_is_finished_not_repeated():
     bt.step(book, at("2026-12-23"), http, fetch)
     http.fail = "bt-B-TLT-buy-20261224"
     said = bt.step(book, at("2026-12-24"), http, fetch)
-    assert "not done yet" in said[-1] and book["rules"]["B"]["hold"] == "CASH"
+    assert "not done yet (OSError: dropped)" in said[-1] and book["rules"]["B"]["hold"] == "CASH"
     http.fail = None
     bt.step(book, at("2026-12-24", 15, 56), http, fetch)
     assert moves(http)[2:] == [("B", "sell", "SPY"), ("B", "buy", "TLT")] and book["rules"]["B"]["hold"] == "TLT"
+
+
+@pytest.mark.parametrize("power,refuse", [("0", False), ("200000", True)])
+def test_a_full_practice_account_is_priced_from_the_quotes(power, refuse):
+    """2026-12-30: no buying power, and the log said only '404 not found'."""
+    http, book = Fake(), {}
+    http.power, http.refuse = power, refuse
+    said = bt.step(book, at("2026-12-23"), http, fetch)
+    assert not http.sent and "at the live quote" in said[0] and ("insufficient" in said[0]) == refuse
+    http.power, http.refuse = "200000", False
+    bt.step(book, at("2026-12-24"), http, fetch)
+    assert moves(http) == [("B", "buy", "TLT")], "the quoted SPY is sold at the quote: there are no shares to sell"
+    bt.step(book, at("2026-12-24", 16, 30), http, fetch)
+    r = bt.report(book)
+    assert r["B"]["fills"] == 3 and r["B"]["quoted"] == 2 and "live quotes" in " ".join(bt.lines(book, r))
+    assert [t["px"] for t in book["trades"]][:3] == [100.01, 100.01, 99.99]
+
+
+def test_room_for_one_buy_is_not_spent_twice():
+    http, book = Fake(), {}
+    http.power = "15000"
+    bt.step(book, at("2026-12-23"), http, fetch)
+    assert moves(http) == [("A", "buy", "TLT")] and book["trades"][1]["quoted"]
 
 
 def test_an_order_alpaca_has_is_not_sent_again_after_a_lost_answer():

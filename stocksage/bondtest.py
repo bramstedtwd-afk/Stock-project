@@ -12,8 +12,10 @@ counted, one leaned; both live on small, regular moves in long Treasuries (the f
 
 Rule A stops working at about 0.10% a side and B sooner, so the question is the real cost.
 Every trading day in the last minutes before the close this records both funds' bid and ask,
-and moves $10,000 per rule in the Alpaca PAPER account when a rule says so. The verdict is on
-COST after MIN_FILLS fills; a few months of returns prove nothing either way.
+and moves $10,000 per rule in the Alpaca PAPER account when a rule says so. When that account
+has no room or refuses the purchase, the move is priced from the live quotes instead (bought at
+the ask, sold at the bid) and marked `quoted`. The verdict is on COST after MIN_FILLS fills; a
+few months of returns prove nothing either way.
 
 Everything goes through `paper` (pinned to Alpaca's paper host; refuses any account whose
 number does not start with PA). Client ids `bt-...` are never graded as practice ideas.
@@ -185,9 +187,21 @@ def _send(body: dict, http=None) -> None:
     answer the order is looked up: if Alpaca has it, it was sent."""
     try:
         paper._call("POST", "/v2/orders", {"type": "market", "time_in_force": "day", **body}, http=http)
-    except Exception:
-        if not _order(body["client_order_id"], http).get("client_order_id"):
-            raise
+    except Exception as exc:
+        try:
+            known = _order(body["client_order_id"], http).get("client_order_id")
+        except paper.Refused as missing:
+            if missing.code != 404:
+                raise
+            known = None
+        if not known:
+            raise exc                                     # why the send failed, not that the lookup found nothing
+
+
+def _at_quote(trade: dict, qty: float | None = None) -> None:
+    """Price a move from the live quote: no order was sent."""
+    px = trade["q"]["ask" if trade["side"] == "buy" else "bid"]
+    trade["px"], trade["qty"], trade["quoted"] = px, qty or STAKE / px, True
 
 
 def _fill_in(book: dict, http=None) -> None:
@@ -206,25 +220,38 @@ def _fill_in(book: dict, http=None) -> None:
                 pass
 
 
-def _switch(book: dict, rule: str, want: str, day: str, quotes: dict, http=None) -> str:
+def _switch(book: dict, rule: str, want: str, day: str, quotes: dict, power: float, http=None) -> str:
     """Sell what the rule holds, buy what it wants. Each half is written into the book as it is
     sent, so a failure between the two is finished on the next look and never repeated."""
     st = book.setdefault("rules", {}).setdefault(rule, {"hold": "CASH", "buy": None})
-    trades, was, stamp = book.setdefault("trades", []), st["hold"], day.replace("-", "")
+    trades, was, stamp, how = book.setdefault("trades", []), st["hold"], day.replace("-", ""), "on paper"
     if was in FUNDS:
         bought = next(t for t in trades if t["cid"] == st["buy"])
         if not bought.get("qty"):
             raise ValueError("the last buy has not been filled")
         cid = f"bt-{rule}-{was}-sell-{stamp}"
-        _send({"symbol": was, "qty": str(bought["qty"]), "side": "sell", "client_order_id": cid}, http)
-        trades.append({"rule": rule, "day": day, "ticker": was, "side": "sell", "cid": cid, "q": quotes[was]})
+        trade = {"rule": rule, "day": day, "ticker": was, "side": "sell", "cid": cid, "q": quotes[was]}
+        if bought.get("quoted"):
+            _at_quote(trade, bought["qty"])
+        else:
+            _send({"symbol": was, "qty": str(bought["qty"]), "side": "sell", "client_order_id": cid}, http)
+        trades.append(trade)
         st["hold"], st["buy"] = "CASH", None
     if want in FUNDS:
         cid = f"bt-{rule}-{want}-buy-{stamp}"
-        _send({"symbol": want, "notional": str(STAKE), "side": "buy", "client_order_id": cid}, http)
-        trades.append({"rule": rule, "day": day, "ticker": want, "side": "buy", "cid": cid, "q": quotes[want]})
+        trade, why = {"rule": rule, "day": day, "ticker": want, "side": "buy", "cid": cid, "q": quotes[want]}, "no room"
+        if power >= STAKE:
+            try:
+                _send({"symbol": want, "notional": str(STAKE), "side": "buy", "client_order_id": cid}, http)
+                why = ""
+            except paper.Refused as exc:
+                why = str(exc)
+        if why:
+            _at_quote(trade)
+            how = f"at the live quote (the practice account: {why})"
+        trades.append(trade)
         st["hold"], st["buy"] = want, cid
-    return f"bond test: rule {rule} ({RULES[rule]}) moved from {was} to {want} on paper"
+    return f"bond test: rule {rule} ({RULES[rule]}) moved from {was} to {want} {how}"
 
 
 def step(book: dict, now: datetime | None = None, http=None, fetch=None) -> list[str]:
@@ -252,7 +279,8 @@ def step(book: dict, now: datetime | None = None, http=None, fetch=None) -> list
     if all(done.get(r) == day for r in RULES):
         return out
     days = sorted(book["calendar"])
-    paper.account(http)                                   # refuses anything but a paper account before any order
+    acct = paper.account(http)                            # refuses anything but a paper account before any order
+    power = float(acct["buying_power"]) if acct.get("buying_power") is not None else float("inf")
     quotes = {f: quote(f, http) for f in FUNDS}
     if any(half_spread_bp(q) is None for q in quotes.values()):
         return out + ["bond test: a quote was one-sided, looking again"]
@@ -265,7 +293,9 @@ def step(book: dict, now: datetime | None = None, http=None, fetch=None) -> list
             if want is None:
                 out.append("bond test: the next long auction's date is not published, rule A stays as it is")
             elif want != held:
-                out.append(_switch(book, rule, want, day, quotes, http))
+                sent = len(book.get("trades") or [])
+                out.append(_switch(book, rule, want, day, quotes, power, http))
+                power -= sum(STAKE for t in book["trades"][sent:] if t["side"] == "buy" and not t.get("quoted"))
             done[rule] = day
         except paper.NotPaper:
             raise
@@ -316,7 +346,7 @@ def report(book: dict, official: dict | None = None) -> dict:
             verdict = "too costly: trading costs eat the rule's edge"
         else:
             verdict = "on the edge: costs sit between the pass and fail lines"
-        out[rule] = {"fills": len(fills), "cost_bp": cost, "vs_close_bp": statistics.fmean(off) if off else None,
+        out[rule] = {"fills": len(fills), "quoted": sum(bool(t.get("quoted")) for t in fills), "cost_bp": cost, "vs_close_bp": statistics.fmean(off) if off else None,
                      "days": len(marks), "return": mine - 1, "benchmark": bench - 1, "verdict": verdict,
                      "hold": (book.get("rules") or {}).get(rule, {}).get("hold", "nothing yet")}
     return out
@@ -333,6 +363,9 @@ def lines(book: dict, r: dict) -> list[str]:
                 f"    paper {x['return']:+.2%} after costs against {x['benchmark']:+.2%} for {BENCHMARK[rule]} held, "
                 f"{x['days']} days recorded (dividends left out of both)",
                 f"    verdict: {x['verdict']}"]
+        if x["quoted"]:
+            out.append(f"    {x['quoted']} of the {x['fills']} fills were priced from the live quotes: "
+                       "the practice account had no room")
     out.append(f"  The verdict is on cost: {PASS_BP / 100:.2f}% a side passes, {FAIL_BP / 100:.2f}% fails. "
                "A few months of returns prove nothing either way.")
     through = (book.get("schedule") or {}).get("through")

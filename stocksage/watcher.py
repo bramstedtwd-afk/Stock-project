@@ -1891,8 +1891,15 @@ def practice(state: dict, now: datetime, memory: dict, http=None) -> list[str]:
     if last and now - datetime.fromisoformat(last) < PRACTICE_EVERY:
         return []
     state["practice_at"] = now.isoformat()
+    done = []
     try:
-        done = paper.mirror(memory.get("ideas_recent") or [], state, now, http=http)
+        try:
+            done += paper.expire(state, now, http=http)
+        except paper.NotPaper:
+            raise
+        except Exception as exc:
+            log(f"old practice trades not closed yet ({type(exc).__name__}: {str(exc)[:80]})")
+        done += paper.mirror(memory.get("ideas_recent") or [], state, now, http=http)
         try:
             from .journal import state_dir
 
@@ -1901,6 +1908,8 @@ def practice(state: dict, now: datetime, memory: dict, http=None) -> list[str]:
                 brief = json.loads(bpath.read_text(encoding="utf-8"))
                 cands = paper.arena_candidates(brief, memory)
                 done += paper.mirror_arenas(cands, state, now, http=http)
+        except paper.NotPaper:
+            raise
         except Exception as exc:
             log(f"paper arena skipped ({type(exc).__name__})")
     except paper.NotPaper as exc:

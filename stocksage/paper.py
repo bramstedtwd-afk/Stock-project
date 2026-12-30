@@ -4,8 +4,11 @@ Confidence earns the right to change size only by proof (`confidence.calibration
 HIGH must beat LOW over 30+ graded examples at each level. Real trades arrive a few a
 week, so the trader also places each scored idea as a practice trade here: a bracket
 order (entry, the idea's stop and target) that Alpaca's paper engine fills and exits by
-itself, every one risking the same 0.5% of the paper account, so levels and setups are
-compared fairly in R (multiples of the planned risk).
+itself, every one risking the same 0.15% of the paper account, so levels and setups are
+compared fairly in R (multiples of the planned risk). A trade still open after HOLD_DAYS
+trading days is sold (`expire`), as the trader's own 10-day exit would: on 2026-12-30 the
+account held 31 of them on borrowed money, had no buying power left, and had refused every
+new practice trade for a week.
 
 Safety, by construction:
   * The address is PINNED to Alpaca's paper host. There is no setting that points this
@@ -29,24 +32,41 @@ import json
 import math
 import os
 import re
+import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 PAPER_HOST = "https://paper-api.alpaca.markets"     # pinned: the only trading host this file knows
 DATA_HOST = "https://data.alpaca.markets"
 KEY_VAR, SECRET_VAR = "ALPACA_PAPER_KEY_ID", "ALPACA_PAPER_SECRET"
-RISK = 0.005           # every practice trade risks 0.5% of the paper account: levels compare in R
-MAX_POSITION = 0.20    # and never puts more than a fifth of it in one name
+RISK = 0.0015          # every practice trade risks 0.15% of the paper account: R does not depend on the size
+MAX_POSITION = 0.05    # and never puts more than a twentieth of it in one name
+HOLD_DAYS = 10         # trading days until an open practice trade is sold (the trader's own exit clock)
+EXPIRE_BATCH = 8       # at most this many per look: the watcher has stops to check
+RESERVE = 60_000       # buying power left alone for the overnight and bond tests ($10,000 a holding)
 MIN_TO_JUDGE = 10
 LEVELS = ("HIGH", "MEDIUM", "LOW")
 CLIENT_RE = re.compile(r"^ss-(HIGH|MEDIUM|LOW)-([a-z]+)-")
 ARENA_RE = re.compile(r"^ar-([a-z0-9_]+)-([a-z]+)-")
+EXIT_RE = re.compile(r"^tx-(.+)-\d{8}$")       # a timed exit names the order it closes
 ARENA_DAILY_CAP = 6
 ARENA_PROMOTE_N = 40
 
 
 class NotPaper(RuntimeError):
     """The keys do not open a paper account: nothing is sent."""
+
+
+class Refused(RuntimeError):
+    """Alpaca answered no (a 4xx): the order or request will not go through as it is."""
+
+    def __init__(self, code: int, why: str):
+        super().__init__(f"refused ({code}): {why}")
+        self.code = code
+
+
+class NoRoom(ValueError):
+    """The paper account has no buying power to spare for another practice trade."""
 
 
 def configured() -> bool:
@@ -63,8 +83,17 @@ def _call(method: str, path: str, body: dict | None = None, host: str = PAPER_HO
                                  headers={"APCA-API-KEY-ID": os.environ.get(KEY_VAR, "").strip(),
                                           "APCA-API-SECRET-KEY": os.environ.get(SECRET_VAR, "").strip(),
                                           "Content-Type": "application/json", "User-Agent": "StockSage paper"})
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        raw = resp.read().decode("utf-8", "replace")
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            raw = resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        if not 400 <= exc.code < 500 or exc.code in (408, 429):
+            raise
+        try:
+            why = str(json.loads(exc.read().decode("utf-8", "replace"))["message"])[:120]
+        except Exception:
+            why = str(exc.reason)
+        raise Refused(exc.code, why) from exc
     return json.loads(raw) if raw.strip() else {}
 
 
@@ -75,6 +104,12 @@ def account(http=None) -> dict:
         raise NotPaper("these keys do not open an Alpaca PAPER account (its number must start with PA); "
                        "nothing was sent")
     return acct
+
+
+def room(acct: dict) -> float:
+    """Buying power a new practice trade may use, after what the two fund tests need."""
+    power = acct.get("buying_power")
+    return math.inf if power is None else float(power) - RESERVE
 
 
 def last_price(ticker: str, http=None) -> float:
@@ -97,6 +132,8 @@ def bracket(ticker: str, level: str, setup: str, stop: float, target: float, htt
     qty = math.floor(min(equity * RISK / (price - stop), equity * MAX_POSITION / price))
     if qty < 1:
         raise ValueError("the stop is too far for a whole share within the risk guide")
+    if qty * price > room(acct):
+        raise NoRoom("the practice account has no room left")
     now = now or datetime.now(timezone.utc)
     body = {"symbol": ticker.upper(), "qty": str(qty), "side": "buy", "type": "market", "time_in_force": "gtc",
             "order_class": "bracket", "take_profit": {"limit_price": round(target, 2)},
@@ -181,9 +218,80 @@ def mirror(ideas: list[dict], state: dict, now: datetime | None = None, http=Non
             raise
         except Exception as exc:
             done[key] = {"day": today, "sent": False, "why": f"{type(exc).__name__}: {str(exc)[:80]}"}
+            out.append(f"practice trade NOT placed: {idea['ticker']} [{idea['level']}] {idea['setup']}: {str(exc)[:120]}")
     cut = (now.date().toordinal() - 7)
     book["done"] = {k: v for k, v in done.items() if datetime.fromisoformat(v["day"]).toordinal() >= cut}
     return out
+
+
+def _orders(http=None) -> list[dict]:
+    got = _call("GET", "/v2/orders?status=all&limit=500&nested=true&direction=desc", http=http)
+    return got if isinstance(got, list) else []
+
+
+def expire(state: dict, now: datetime | None = None, http=None) -> list[str]:
+    """Sell practice trades still open after HOLD_DAYS trading days, so the account keeps room
+    for new ones and a trade that goes nowhere is graded too. In two looks: the first cancels
+    the stop and target (they hold the shares), the next sells. The sale's id names the trade
+    and the day, so nothing is sold twice. Done for the day once nothing is left to do."""
+    now = now or datetime.now(timezone.utc)
+    if not _regular_session(now):
+        return []
+    book, day = state.setdefault("paper", {}), _et(now).date()
+    today = day.isoformat()
+    if book.get("clock") == today:
+        return []
+    account(http)
+    sessions = [str(d["date"]) for d in _call(
+        "GET", f"/v2/calendar?start={(day - timedelta(days=40)).isoformat()}&end={today}", http=http)]
+    if today not in sessions:
+        book["clock"] = today
+        return []
+    orders, gone = _orders(http), ("canceled", "expired", "rejected", "replaced")
+    sold = {m.group(1) for o in orders if (m := EXIT_RE.match(str(o.get("client_order_id") or "")))
+            and o.get("status") not in gone}
+    due, refused = [], book.setdefault("clock_refused", {})
+    for o in orders:
+        cid = str(o.get("client_order_id") or "")
+        if not (CLIENT_RE.match(cid) or ARENA_RE.match(cid)) or o.get("status") != "filled" or not o.get("filled_at") \
+                or o["id"] in sold or any(leg.get("status") == "filled" for leg in o.get("legs") or []):
+            continue
+        opened = _et(datetime.fromisoformat(str(o["filled_at"]).replace("Z", "+00:00"))).date().isoformat()
+        if sum(opened < d for d in sessions) >= HOLD_DAYS and refused.get(o["id"]) != today:
+            due.append(o)
+    shares = {str(p.get("symbol")): float(p.get("qty") or 0)
+              for p in (_call("GET", "/v2/positions", http=http) if due else [])}
+    due = [o for o in due if shares.get(str(o.get("symbol")), 0) > 0]      # closed by hand: nothing to sell
+    out, waiting = [], len(due) > EXPIRE_BATCH
+    for o in due[-EXPIRE_BATCH:]:                          # newest first from Alpaca: the oldest go first
+        live = [leg for leg in o.get("legs") or [] if leg.get("status") not in gone]
+        sym, qty = str(o.get("symbol")), float(o.get("filled_qty") or 0)
+        try:
+            if live:
+                waiting = True
+                for leg in live:
+                    try:
+                        _call("DELETE", f"/v2/orders/{leg['id']}", http=http)
+                    except Refused:
+                        pass                              # its twin is already being cancelled with it
+            elif 0 < qty <= shares[sym]:
+                _call("POST", "/v2/orders", {"symbol": sym, "qty": str(o["filled_qty"]), "side": "sell",
+                                             "type": "market", "time_in_force": "day",
+                                             "client_order_id": f"tx-{o['id']}-{today.replace('-', '')}"}, http=http)
+                shares[sym] -= qty
+                out.append(f"practice trade closed: {sym}, still open after {HOLD_DAYS} trading days")
+        except Refused as exc:
+            refused[o["id"]] = today
+            out.append(f"practice trade NOT closed: {sym}: {str(exc)[:120]}")
+    if not waiting:
+        book["clock"], book["clock_refused"] = today, {}
+    return out
+
+
+def _timed_exits(orders: list[dict]) -> dict:
+    """{order id: the filled sale `expire` made for it}."""
+    return {m.group(1): o for o in orders or [] if (m := EXIT_RE.match(str(o.get("client_order_id") or "")))
+            and o.get("status") == "filled" and o.get("filled_avg_price")}
 
 
 def close(ticker: str, http=None) -> dict:
@@ -193,7 +301,7 @@ def close(ticker: str, http=None) -> dict:
 
 def trades(orders: list[dict]) -> list[dict]:
     """Closed practice trades from Alpaca's nested order list: entry, exit, R, level, setup."""
-    out = []
+    out, timed = [], _timed_exits(orders)
     for o in orders or []:
         m = CLIENT_RE.match(str(o.get("client_order_id") or ""))
         if not m or o.get("status") != "filled" or not o.get("filled_avg_price"):
@@ -206,6 +314,9 @@ def trades(orders: list[dict]) -> list[dict]:
                 stop = float(leg["stop_price"])
             if leg.get("status") == "filled" and leg.get("filled_avg_price"):
                 exit_fill, exit_at = float(leg["filled_avg_price"]), leg.get("filled_at")
+        if exit_fill is None and o.get("id") in timed:
+            sale = timed[o["id"]]
+            exit_fill, exit_at = float(sale["filled_avg_price"]), sale.get("filled_at")
         if exit_fill is None or not stop or stop >= entry:
             continue
         out.append({"ticker": o.get("symbol"), "level": m.group(1), "setup": m.group(2), "entry": entry,
@@ -244,13 +355,13 @@ def open_trades(orders: list[dict], positions: list[dict], pattern=CLIENT_RE) ->
         for p in (positions or [])
         if isinstance(p, dict) and p.get("symbol")
     }
-    out = []
+    out, timed = [], _timed_exits(orders)
     for o in orders or []:
         m = pattern.match(str(o.get("client_order_id") or ""))
         if not m or o.get("status") != "filled" or not o.get("filled_avg_price"):
             continue
         legs = o.get("legs") or []
-        if any(leg.get("status") == "filled" for leg in legs):
+        if any(leg.get("status") == "filled" for leg in legs) or o.get("id") in timed:
             continue
         sym = str(o.get("symbol") or "").upper()
         pos = by_sym.get(sym)
@@ -323,9 +434,8 @@ def summarize(closed: list[dict]) -> dict:
 
 def record(http=None) -> dict:
     """The paper record for the trade memory (journal calls this where the keys exist)."""
-    account(http)
-    orders = _call("GET", "/v2/orders?status=all&limit=500&nested=true&direction=desc", http=http)
-    raw = orders if isinstance(orders, list) else []
+    acct = account(http)
+    raw = _orders(http)
     try:
         positions = _call("GET", "/v2/positions", http=http)
     except Exception:
@@ -353,6 +463,8 @@ def record(http=None) -> dict:
         arenas["open"] = summarize_open(ar_open, by_keys=("arena",))
     if arenas.get("closed") or (arenas.get("open") or {}).get("count"):
         out["arenas"] = arenas
+    if room(acct) < 0.02 * float(acct.get("equity") or 0):         # an ordinary practice trade no longer fits
+        out["full"] = True
     return out
 
 
@@ -526,7 +638,7 @@ def arena_candidates(brief: dict | None, memory: dict | None = None) -> list[dic
 
 
 def mirror_arenas(candidates: list[dict], state: dict, now: datetime | None = None, http=None) -> list[str]:
-    """Place competing Strategy Arena bracket trades on Alpaca PAPER only (0.5% risk each)."""
+    """Place competing Strategy Arena bracket trades on Alpaca PAPER only (0.15% risk each)."""
     now = now or datetime.now(timezone.utc)
     if not candidates or not _regular_session(now):
         return []
@@ -564,6 +676,8 @@ def mirror_arenas(candidates: list[dict], state: dict, now: datetime | None = No
             if qty < 1:
                 done[key] = {"day": today, "sent": False, "why": "stop too wide for whole share"}
                 continue
+            if qty * price > room(acct):
+                raise NoRoom("the practice account has no room left")
             body = {
                 "symbol": ticker,
                 "qty": str(qty),
@@ -583,6 +697,7 @@ def mirror_arenas(candidates: list[dict], state: dict, now: datetime | None = No
             raise
         except Exception as exc:
             done[key] = {"day": today, "sent": False, "why": f"{type(exc).__name__}: {str(exc)[:80]}"}
+            out.append(f"arena {arena}: {ticker} ({setup}) NOT placed: {str(exc)[:120]}")
     cut = now.date().toordinal() - 7
     book["done"] = {k: v for k, v in done.items() if datetime.fromisoformat(v["day"]).toordinal() >= cut}
     return out
@@ -590,7 +705,7 @@ def mirror_arenas(candidates: list[dict], state: dict, now: datetime | None = No
 
 def arena_trades(orders: list[dict]) -> list[dict]:
     """Closed Strategy Arena bracket orders -> entry, exit, R, arena, setup."""
-    out = []
+    out, timed = [], _timed_exits(orders)
     for o in orders or []:
         m = ARENA_RE.match(str(o.get("client_order_id") or ""))
         if not m or o.get("status") != "filled" or not o.get("filled_avg_price"):
@@ -602,6 +717,9 @@ def arena_trades(orders: list[dict]) -> list[dict]:
                 stop = float(leg["stop_price"])
             if leg.get("status") == "filled" and leg.get("filled_avg_price"):
                 exit_fill, exit_at = float(leg["filled_avg_price"]), leg.get("filled_at")
+        if exit_fill is None and o.get("id") in timed:
+            sale = timed[o["id"]]
+            exit_fill, exit_at = float(sale["filled_avg_price"]), sale.get("filled_at")
         if exit_fill is None or not stop or stop >= entry:
             continue
         out.append({
@@ -654,7 +772,7 @@ def arena_lines(p: dict | None) -> list[str]:
     if not closed and not open_s.get("count"):
         return []
     open_hdr = f", {_fmt_open_bit(open_s)}" if open_s.get("count") else ""
-    out = ["", f"PAPER ARENA (competing strategies on Alpaca paper, 0.5% risk each): {closed} closed{open_hdr}"]
+    out = ["", f"PAPER ARENA (competing strategies on Alpaca paper, the same small risk each): {closed} closed{open_hdr}"]
     by_ar = arenas.get("by_arena") or {}
     open_by_ar = open_s.get("by_arena") or {}
     for name in sorted(set(by_ar) | set(open_by_ar)):
@@ -681,11 +799,13 @@ def lines(p: dict | None) -> list[str]:
     if not closed and not open_s.get("count") and not pos_open.get("count"):
         return []
     open_hdr = f", {_fmt_open_bit(open_s)}" if open_s.get("count") else ""
-    out = ["", f"PRACTICE TRADES (Alpaca paper account, each risking the same 0.5%; results in R): {closed} closed{open_hdr}"]
+    out = ["", f"PRACTICE TRADES (Alpaca paper account, each risking the same small share; results in R): {closed} closed{open_hdr}"]
     if pos_open.get("count"):
         pl = pos_open.get("unrealized_pl")
         pl_s = f", {pl:+,.0f} paper" if isinstance(pl, (int, float)) else ""
         out.append(f"  all open paper positions (mark-to-market): {pos_open['count']} ({pos_open.get('up', 0)} up{pl_s})")
+    if p.get("full"):
+        out.append("  NO ROOM: the practice account is full, so new practice trades are not being placed")
     for name, c_key, o_key in (("by level", "by_confidence", "by_confidence"), ("by setup", "by_setup", "by_setup")):
         groups = p.get(c_key) or {}
         ogroups = open_s.get(o_key) or {}
