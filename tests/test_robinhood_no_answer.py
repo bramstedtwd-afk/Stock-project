@@ -1,4 +1,4 @@
-"""Robinhood going silent must not hang a scheduled job, nor cause a fresh sign-in."""
+"""Neither a silent Robinhood nor an unanswered approval request may hang a scheduled job."""
 
 from __future__ import annotations
 
@@ -69,6 +69,22 @@ def test_a_session_robinhood_rejects_still_leads_to_a_sign_in(broker):
     network([401])
     robinhood.RobinhoodClient().login("daily")
     assert any(m == "POST" for m, *_ in calls), "an expired session is a different matter"
+
+
+def test_an_approval_nobody_gives_ends_the_wait():
+    """2026-12-30: "not approved yet" was asked again for an hour, until someone looked."""
+    now, asked = [0.0], []
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    def real(url, *a, **k):
+        asked.append(url)
+        return {"challenge_status": "issued"}
+    get = robinhood.patient_get(real, sleep=sleep, clock=lambda: now[0])
+    with pytest.raises(TimeoutError, match="not approved"):
+        get("https://api.robinhood.com/push/abc/get_prompts_status/")
+    assert now[0] == robinhood.APPROVAL_WAIT and len(asked) == robinhood.APPROVAL_WAIT / robinhood.APPROVAL_POLL + 1
 
 
 def test_the_time_limit_is_added_once():

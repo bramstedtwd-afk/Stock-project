@@ -48,8 +48,8 @@ class NoAnswer(BaseException):
 
 
 def _limit_waiting(rh) -> None:
-    """Give every robin_stocks request a time limit. On 2026-12-30 the evening job waited on one
-    silent connection for hours, and Windows skips the next run while the last one is running."""
+    """Give every robin_stocks request a time limit: it sets none for reads, so one silent
+    connection would hold a scheduled job for good, and Windows skips the next run meanwhile."""
     session = getattr(getattr(rh, "globals", None), "SESSION", None)
     if session is None or getattr(session, "stocksage_timeout", False):
         return
@@ -67,7 +67,9 @@ def patient_get(real_get, sleep=None, clock=None, wait: float = APPROVAL_WAIT, e
     """robin_stocks asks every 5 s whether the owner approved the sign-in on the phone and
     crashes on the first empty answer, which is what a 429 "Too Many Requests" gives it
     (2026-11-17: three sign-ins in a row ended that way before anyone could approve). This
-    asks again every `every` seconds for up to `wait` seconds instead. Other requests pass."""
+    asks again every `every` seconds for up to `wait` seconds instead. Other requests pass.
+    "Not approved yet" counts too: robin_stocks asks again forever, and on 2026-12-30 the evening
+    job sat there for an hour after the saved session had run out."""
     import time
 
     sleep, clock = sleep or time.sleep, clock or time.time
@@ -91,7 +93,7 @@ def patient_get(real_get, sleep=None, clock=None, wait: float = APPROVAL_WAIT, e
         deadline = clock() + wait
         while True:
             answer = real_get(url, *args, **kwargs)
-            if answer:
+            if isinstance(answer, dict) and answer.get("challenge_status") == "validated":
                 return answer
             if clock() >= deadline:
                 raise TimeoutError("the sign-in was not approved in the Robinhood app in time")
