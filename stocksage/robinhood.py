@@ -37,6 +37,30 @@ LOGIN_BACKOFF_HOURS = 3
 
 
 APPROVAL_WAIT, APPROVAL_POLL = 240, 15
+TIMEOUT = (10, 45)            # seconds to connect and to wait for an answer: robin_stocks sets none
+SESSION_TRIES = 3             # looks at the saved session before this run goes on without the broker
+
+
+class NoAnswer(BaseException):
+    """Robinhood did not answer while the saved session was checked. A BaseException on purpose:
+    robin_stocks catches every Exception there and answers with a fresh sign-in, which sends the
+    owner an approval request for what is only a network problem."""
+
+
+def _limit_waiting(rh) -> None:
+    """Give every robin_stocks request a time limit. On 2026-12-30 the evening job waited on one
+    silent connection for hours, and Windows skips the next run while the last one is running."""
+    session = getattr(getattr(rh, "globals", None), "SESSION", None)
+    if session is None or getattr(session, "stocksage_timeout", False):
+        return
+    send = session.request
+
+    def request(method, url, **kwargs):
+        if kwargs.get("timeout") is None:
+            kwargs["timeout"] = TIMEOUT
+        return send(method, url, **kwargs)
+
+    session.request, session.stocksage_timeout = request, True
 
 
 def patient_get(real_get, sleep=None, clock=None, wait: float = APPROVAL_WAIT, every: float = APPROVAL_POLL):
@@ -48,7 +72,20 @@ def patient_get(real_get, sleep=None, clock=None, wait: float = APPROVAL_WAIT, e
 
     sleep, clock = sleep or time.sleep, clock or time.time
 
+    def saved_session(url, *args, **kwargs):
+        import requests
+
+        for left in reversed(range(SESSION_TRIES)):
+            try:
+                return real_get(url, *args, **kwargs)
+            except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as exc:
+                if not left:
+                    raise NoAnswer(type(exc).__name__) from exc
+                sleep(every)
+
     def get(url, *args, **kwargs):
+        if kwargs.get("jsonify_data") is False:          # only the check of the saved session asks this way
+            return saved_session(url, *args, **kwargs)
         if "get_prompts_status" not in str(url):
             return real_get(url, *args, **kwargs)
         deadline = clock() + wait
@@ -277,6 +314,7 @@ class RobinhoodClient:
                 mfa_code = pyotp.TOTP(secret).now()
             except ImportError:
                 log.warning("pyotp not installed; attempting login without TOTP code")
+        _limit_waiting(rh)
         auth, real_get = _patient_approval()
         try:
             result = rh.login(
@@ -304,6 +342,11 @@ class RobinhoodClient:
             # default permissions, so tighten it every time it is refreshed.
             security.harden_file(security.token_pickle_path())
             return True
+        except NoAnswer as exc:
+            # Not a failed sign-in: the next scheduled run may try again at once.
+            log.error("Robinhood did not answer (%s): going on without the broker this time", exc)
+            security.record_access(security.LOGIN_FAILED, trigger, f"no answer ({exc})")
+            return False
         except Exception as exc:
             log.error("Robinhood login failed: %s", exc)
             _note_failure()
